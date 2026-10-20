@@ -506,11 +506,23 @@ func (c *Client) DownloadMedia(ctx context.Context, rawEnvelopeBytes []byte) ([]
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	body, _ := unwrapMessage(&raw)
-	if body == nil {
+	if body == nil || c.network == nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
-	if img := body.GetImageMessage(); img != nil && c.network != nil {
+	if img := body.GetImageMessage(); img != nil {
 		return c.network.Download(ctx, img)
+	}
+	if video := body.GetVideoMessage(); video != nil {
+		return c.network.Download(ctx, video)
+	}
+	if audio := body.GetAudioMessage(); audio != nil {
+		return c.network.Download(ctx, audio)
+	}
+	if doc := body.GetDocumentMessage(); doc != nil {
+		return c.network.Download(ctx, doc)
+	}
+	if sticker := body.GetStickerMessage(); sticker != nil {
+		return c.network.Download(ctx, sticker)
 	}
 	return nil, adapterError(domain.Permanent, "invalid_target")
 }

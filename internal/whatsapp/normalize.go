@@ -333,6 +333,43 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 		metadata.Source = "photo"
 		caption := img.GetCaption()
 		e.Text = &domain.TextContent{Text: caption}
+		e.Media = &domain.MediaRef{Kind: domain.MediaPhoto, MimeType: img.GetMimetype(), Caption: caption, Width: int(img.GetWidth()), Height: int(img.GetHeight()), Bytes: int64(img.GetFileLength())}
+	} else if video := body.GetVideoMessage(); video != nil {
+		e.Kind = domain.MessageCreate
+		metadata.Source = "video"
+		caption := video.GetCaption()
+		e.Text = &domain.TextContent{Text: caption}
+		kind := domain.MediaVideo
+		if video.GetGifPlayback() {
+			kind = domain.MediaAnimation
+		}
+		e.Media = &domain.MediaRef{Kind: kind, MimeType: video.GetMimetype(), Caption: caption, Duration: time.Duration(video.GetSeconds()) * time.Second, Width: int(video.GetWidth()), Height: int(video.GetHeight()), Bytes: int64(video.GetFileLength())}
+	} else if audio := body.GetAudioMessage(); audio != nil {
+		e.Kind = domain.MessageCreate
+		metadata.Source = "audio"
+		kind := domain.MediaAudio
+		if audio.GetPTT() {
+			kind = domain.MediaVoice
+		}
+		e.Media = &domain.MediaRef{Kind: kind, MimeType: audio.GetMimetype(), Duration: time.Duration(audio.GetSeconds()) * time.Second, Bytes: int64(audio.GetFileLength())}
+		if audio.GetPTT() {
+			e.Text = &domain.TextContent{Text: "🎤 Voice message"}
+		}
+	} else if doc := body.GetDocumentMessage(); doc != nil {
+		e.Kind = domain.MessageCreate
+		metadata.Source = "document"
+		caption := doc.GetCaption()
+		e.Text = &domain.TextContent{Text: caption}
+		e.Media = &domain.MediaRef{Kind: domain.MediaDocument, MimeType: doc.GetMimetype(), FileName: doc.GetFileName(), Caption: caption, Bytes: int64(doc.GetFileLength())}
+	} else if sticker := body.GetStickerMessage(); sticker != nil {
+		e.Kind = domain.MessageCreate
+		metadata.Source = "sticker"
+		e.Media = &domain.MediaRef{Kind: domain.MediaSticker, MimeType: sticker.GetMimetype(), Width: int(sticker.GetWidth()), Height: int(sticker.GetHeight()), Bytes: int64(sticker.GetFileLength())}
+		if sticker.GetIsAnimated() {
+			e.Media.Kind = domain.MediaAnimation
+			e.Media.MimeType = "image/webp"
+		}
+		e.Text = &domain.TextContent{Text: "🏷 Sticker"}
 	} else {
 		e.Text = textContent(body)
 		if e.Text == nil {
