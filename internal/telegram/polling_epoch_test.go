@@ -142,7 +142,8 @@ func TestPollingRetriesTransientAdmissionFailure(t *testing.T) {
 	}
 	flaky := &flakyBatchStore{Store: db}
 	flaky.failRemaining.Store(2)
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	// Long enough for at least two backoff rounds: the first retry waits 250ms.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err = c.RunPolling(ctx, flaky, PollOptions{LastContact: time.Now()})
 	if !errors.Is(err, context.DeadlineExceeded) {
