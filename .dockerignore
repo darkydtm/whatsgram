@@ -2,6 +2,11 @@
 .github
 .gitignore
 .superpowers
+# Never copy secrets or local session state into the build context: COPY . . would
+# bake a real token into the builder layer.
+.env
+.env.*
+!.env.example
 *.db
 *.db-wal
 *.db-shm

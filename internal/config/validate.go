@@ -54,13 +54,17 @@ func (c Config) Validate() error {
 		{"media.max_bytes", c.Media.MaxBytes, 10 * 1024 * 1024 * 1024},
 		{"media.workers", int64(c.Media.Workers), 64},
 		{"runtime.queue_capacity", int64(c.Runtime.QueueCapacity), 65536},
-		{"runtime.max_attempts", int64(c.Runtime.MaxAttempts), 100},
-		{"database.busy_timeout", int64(c.Database.BusyTimeout), int64(24 * time.Hour)},
+		// These bounds mirror the adapter and store limits. A wider bound here let a
+		// documented-valid value through validation only to abort startup later with
+		// an error that named no field.
+		{"runtime.max_attempts", int64(c.Runtime.MaxAttempts), 20},
+		{"database.busy_timeout", int64(c.Database.BusyTimeout), int64(time.Minute)},
 		{"media.max_duration", int64(c.Media.MaxDuration), int64(24 * time.Hour)},
 		{"media.timeout", int64(c.Media.Timeout), int64(24 * time.Hour)},
 		{"runtime.operation_timeout", int64(c.Runtime.OperationTimeout), int64(24 * time.Hour)},
 		{"runtime.retry_base", int64(c.Runtime.RetryBase), int64(24 * time.Hour)},
-		{"runtime.retry_max", int64(c.Runtime.RetryMax), int64(24 * time.Hour)},
+		// The whatsapp adapter rejects ReconnectMax above five minutes.
+		{"runtime.retry_max", int64(c.Runtime.RetryMax), int64(5 * time.Minute)},
 		{"runtime.shutdown_timeout", int64(c.Runtime.ShutdownTimeout), int64(24 * time.Hour)},
 	} {
 		if limit.value <= 0 || limit.value > limit.max {

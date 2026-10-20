@@ -133,6 +133,25 @@ func evictQuarantined(ctx context.Context, tx *sql.Tx, needBytes int64, options 
 		}
 	}
 }
+
+// ResetCursor drops a stored stream cursor and installs a fresh epoch. Use it when
+// a cursor can no longer be resumed: the Bot API keeps updates for a limited time,
+// so an offset older than that is dead and reusing it would wedge ingestion.
+func (s *Store) ResetCursor(ctx context.Context, stream, epoch string) error {
+	if stream == "" || epoch == "" || len(epoch) > 256 {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return safe(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO bridge_cursor(stream,next_offset,epoch) VALUES (?,0,?) ON CONFLICT(stream) DO UPDATE SET next_offset=0,epoch=excluded.epoch", stream, epoch); err != nil {
+		return safe(err)
+	}
+	return safe(tx.Commit())
+}
+
 func (s *Store) AcceptTelegramBatch(ctx context.Context, events []domain.Event, nextOffset int64, epoch string) error {
 	if nextOffset < 0 || epoch == "" || len(epoch) > 256 || len(events) > s.options.MaxInboxCount {
 		return ErrInvalid

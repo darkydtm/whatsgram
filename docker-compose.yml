@@ -17,4 +17,10 @@ services:
       - WHATSGRAM_DATABASE_PATH=/data/whatsgram.db
       - TZ=UTC
     volumes:
-      - ./data:/data
+      # A named volume inherits the ownership of the image's /data directory
+      # (uid 1000). A bind mount hides it, so a fresh install ran as uid 1000
+      # against a root-owned host directory and the store failed to open.
+      - whatsgram-data:/data
+
+volumes:
+  whatsgram-data:

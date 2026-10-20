@@ -108,9 +108,16 @@ docker build -t whatsgram:latest .
 docker run -d \
   --name whatsgram \
   -e WHATSGRAM_TELEGRAM_TOKEN="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" \
-  -v $(pwd)/data:/data \
+  -e WHATSGRAM_TELEGRAM_CHAT_ID="-1001234567890" \
+  -e WHATSGRAM_TELEGRAM_ALLOWED_USER_IDS="111111111" \
+  -v whatsgram-data:/data \
   whatsgram:latest
 ```
+
+`TELEGRAM_CHAT_ID` (the forum supergroup) and `TELEGRAM_ALLOWED_USER_IDS` (who may
+drive the bridge) are both mandatory: the container refuses to start without them.
+Use a named volume rather than a bind mount so the container's uid 1000 keeps
+ownership of `/data`.
 
 ### Option C: Docker Compose
 

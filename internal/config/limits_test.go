@@ -43,9 +43,11 @@ func TestValidateResources(t *testing.T) {
 	c.Media.MaxBytes = 10 * 1024 * 1024 * 1024
 	c.Media.Workers = 64
 	c.Runtime.QueueCapacity = 65536
-	c.Runtime.MaxAttempts = 100
-	c.Runtime.RetryBase = 24 * time.Hour
-	c.Runtime.RetryMax = 24 * time.Hour
+	// These maxima are the adapter limits, so a value the bridge rejects at startup
+	// can never pass validation first.
+	c.Runtime.MaxAttempts = 20
+	c.Runtime.RetryBase = time.Second
+	c.Runtime.RetryMax = 5 * time.Minute
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}

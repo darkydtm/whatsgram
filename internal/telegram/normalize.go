@@ -253,3 +253,26 @@ func finish(e domain.Event, meta Metadata) domain.Event {
 	e.Metadata, _ = json.Marshal(meta)
 	return e
 }
+
+// NormalizeFallback builds a quarantined event for an update the normalizer could
+// not classify. It keeps the update id as the event key so the caller can still
+// advance its offset, and it keeps the payload only as a redacted digest.
+func NormalizeFallback(cfg config.Telegram, raw json.RawMessage, epoch, reason string) domain.Event {
+	var wire map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &wire)
+	updateID := int64(0)
+	if id, ok := wire["update_id"]; ok {
+		_ = json.Unmarshal(id, &updateID)
+	}
+	canonical, _ := json.Marshal(wire)
+	sum := sha256.Sum256(canonical)
+	return finish(domain.Event{
+		Key:        strconv.FormatInt(updateID, 10),
+		Source:     domain.Telegram,
+		Kind:       domain.KindUnsupported,
+		Chat:       "unresolved",
+		Actor:      "unresolved",
+		OccurredAt: time.Unix(0, 0).UTC(),
+		Version:    domain.SourceVersion{Kind: "telegram.update", Tie: strconv.FormatInt(updateID, 10), Digest: hex.EncodeToString(sum[:]), StreamEpoch: epoch},
+	}, Metadata{UpdateType: "unknown", Admission: "quarantined", Reason: reason})
+}

@@ -4,3 +4,14 @@ bin/
 dist/
 *.exe
 *.test
+
+# Secrets: .env holds the Telegram token and WhatsApp pairing material
+.env
+.env.*
+!.env.example
+
+# Runtime state: session database and temp media
+/data/
+*.db
+*.db-wal
+*.db-shm

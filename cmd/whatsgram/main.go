@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +21,49 @@ import (
 	"github.com/darkydtm/whatsgram/internal/telegram"
 	"github.com/darkydtm/whatsgram/internal/whatsapp"
 )
+
+// startPairing drives the startup pairing flow selected by configuration. The
+// secret is a credential: it goes to the log redacted and to the driver operator
+// only through the /pair command, never to the shared group.
+func startPairing(ctx context.Context, logger *slog.Logger, client *whatsapp.Client, cfg config.WhatsApp) {
+	switch strings.ToLower(strings.TrimSpace(cfg.PairingMode)) {
+	case "", "manual", "off":
+		return
+	case "code":
+		if cfg.Phone == "" {
+			logger.Error("pairing mode is code but no phone number is configured; ignoring", "setting", "WHATSAPP_PHONE")
+			return
+		}
+		notice, err := client.BeginPhoneCode(ctx, cfg.Phone)
+		if err != nil {
+			logger.Error("startup phone-code pairing failed", "error", err)
+			return
+		}
+		logger.Warn("whatsapp pairing code issued at startup; use /pair in the meta group to receive it", "expires_at", notice.ExpiresAt.UTC())
+	case "qr":
+		ch, err := client.BeginQR(ctx)
+		if err != nil {
+			logger.Error("startup QR pairing failed", "error", err)
+			return
+		}
+		logger.Warn("whatsapp QR pairing started; use /pair in the meta group to receive the code")
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case notice, ok := <-ch:
+					if !ok {
+						return
+					}
+					logger.Info("whatsapp QR notice refreshed; request it with /pair", "expires_at", notice.ExpiresAt.UTC())
+				}
+			}
+		}()
+	default:
+		logger.Warn("unknown whatsapp pairing mode, expected qr or code", "mode", cfg.PairingMode)
+	}
+}
 
 func parseLogLevel(levelStr string) slog.Level {
 	switch strings.ToLower(strings.TrimSpace(levelStr)) {
@@ -111,11 +155,20 @@ func main() {
 	}
 	defer str.Close()
 
-	ffmpeg := media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout)
-	_, err = media.NewPipeline(cfg.Media.TempDir, ffmpeg)
-	if err != nil {
+	// The pipeline validates the temp directory and ffmpeg path at startup. Media
+	// is forwarded as-is today, so nothing converts yet; failing fast here still
+	// beats discovering an unwritable temp dir on the first media message.
+	if _, err := media.NewPipeline(cfg.Media.TempDir, media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout)); err != nil {
 		logger.Error("failed to initialize media pipeline", "error", err)
 		os.Exit(1)
+	}
+
+	// Resume the stored offset only while it can still be valid: the Bot API keeps
+	// updates for a day, so never claim contact more recently than the process has
+	// actually been running.
+	lastContact := time.Now()
+	if cursor, err := str.Cursor(ctx, "telegram"); err == nil && cursor.NextOffset > 0 {
+		lastContact = time.Now().Add(-time.Minute)
 	}
 
 	tgClient, err := telegram.New(cfg.Telegram, nil, logger.With("component", "telegram"))
@@ -124,7 +177,7 @@ func main() {
 		os.Exit(1)
 	}
 	tgClient.BindParts(str)
-	tgClient.BindPolling(str, telegram.PollOptions{LastContact: time.Now()})
+	tgClient.BindPolling(str, telegram.PollOptions{LastContact: lastContact})
 
 	initCtx, initCancel := context.WithTimeout(ctx, cfg.Runtime.OperationTimeout)
 	defer initCancel()
@@ -183,41 +236,54 @@ func main() {
 
 	var wg sync.WaitGroup
 
+	// A runner that dies must take the process down with a non-zero status.
+	// Previously it only called stop(), so main returned normally, the process
+	// exited 0 and a supervisor with Restart=on-failure never restarted a dead
+	// bridge.
+	var runnerErr atomic.Value
+	fail := func(runner string, err error) {
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		logger.Error("runner stopped with error", "runner", runner, "error", err)
+		runnerErr.CompareAndSwap(nil, err)
+		stop()
+	}
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		logger.Info("starting telegram runner")
-		if err := tgClient.Run(ctx, str.Accept); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("telegram runner stopped with error", "error", err)
-			stop()
-		}
+		fail("telegram", tgClient.Run(ctx, str.Accept))
 	}()
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		logger.Info("starting coordinator runner")
-		if err := coord.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("coordinator runner stopped with error", "error", err)
-			stop()
-		}
+		fail("coordinator", coord.Run(ctx))
 	}()
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		logger.Info("starting whatsapp runner")
+		pairingAttempted := false
 		for {
 			if ctx.Err() != nil {
 				return
 			}
 			if waClient.IsPaired() {
 				logger.Info("whatsapp device is paired, running connection loop")
-				if err := waClient.Run(ctx, str.Accept); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("whatsapp runner stopped with error", "error", err)
-					stop()
-				}
+				fail("whatsapp", waClient.Run(ctx, str.Accept))
 				return
+			}
+			// An unpaired device never goes online, so delivery can never succeed.
+			// Binding a pairing mode in config used to do nothing at all: the value
+			// only rewrote the /pair command, and a "code" deployment waited forever.
+			if !pairingAttempted && cfg.WhatsApp.PairingMode != "" {
+				pairingAttempted = true
+				startPairing(ctx, logger, waClient, cfg.WhatsApp)
 			}
 			logger.Info("whatsapp is unpaired; send /pair in telegram meta-group to pair")
 			select {
@@ -247,5 +313,10 @@ func main() {
 		logger.Warn("shutdown deadline exceeded, forcing termination")
 	}
 
+	if failure := runnerErr.Load(); failure != nil {
+		logger.Error("whatsgram bridge stopped because a runner failed", "error", failure)
+		str.Close()
+		os.Exit(1)
+	}
 	logger.Info("whatsgram bridge stopped")
 }

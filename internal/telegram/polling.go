@@ -19,13 +19,24 @@ import (
 )
 
 var (
-	ErrBatchStoreRequired  = errors.New("Telegram batch checkpoint store required")
+	ErrBatchStoreRequired = errors.New("Telegram batch checkpoint store required")
+	// ErrEpochReviewRequired reports an update that moved backwards against the
+	// stored cursor. The caller recovers by resetting the offset; it must not
+	// terminate the bridge.
 	ErrEpochReviewRequired = errors.New("Telegram cursor epoch requires operator review")
 )
+
+// epochRetention is how long a stored update offset is trusted. The Bot API only
+// keeps updates for 24 hours, so a cursor older than that cannot be resumed and
+// is reset instead.
+const epochRetention = 24 * time.Hour
 
 type BatchStore interface {
 	AcceptTelegramBatch(context.Context, []domain.Event, int64, string) error
 	Cursor(context.Context, string) (store.Cursor, error)
+	// ResetCursor installs a new epoch at offset zero. A cursor that cannot be
+	// resumed must be replaced, not retried forever.
+	ResetCursor(context.Context, string, string) error
 }
 
 type PollOptions struct {
@@ -85,9 +96,15 @@ func (c *Client) RunPolling(ctx context.Context, admission BatchStore, options P
 	if cursor.NextOffset < 0 || cursor.Epoch == "" || len(cursor.Epoch) > 256 {
 		return adapterError(domain.Conflict, "conflict")
 	}
-	if cursor.NextOffset > 0 && (options.LastContact.IsZero() || time.Since(options.LastContact) >= 7*24*time.Hour || options.LastContact.After(time.Now().Add(time.Minute))) {
-		c.logger.Warn("Telegram cursor requires epoch review")
-		return ErrEpochReviewRequired
+	// A stale cursor means the bridge was offline past the Bot API retention
+	// window, or the clock moved. Dropping the offset is recoverable - Telegram
+	// replays what it still holds - whereas returning an error here killed the
+	// whole bridge and required an operator to reset the database by hand.
+	if cursor.NextOffset > 0 && (options.LastContact.IsZero() || time.Since(options.LastContact) >= epochRetention || options.LastContact.After(time.Now().Add(time.Minute))) {
+		c.logger.Warn("telegram cursor is stale, resetting the update offset", "offset", cursor.NextOffset)
+		if err := c.resetCursor(ctx, admission, &cursor); err != nil {
+			return err
+		}
 	}
 	if err := c.Initialize(ctx); err != nil {
 		return err
@@ -98,13 +115,32 @@ func (c *Client) RunPolling(ctx context.Context, admission BatchStore, options P
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if time.Since(lastContact) >= 7*24*time.Hour {
-			return ErrEpochReviewRequired
+		if time.Since(lastContact) >= epochRetention {
+			if err := c.resetCursor(ctx, admission, &cursor); err != nil {
+				return err
+			}
+			lastContact = time.Now()
 		}
 		events, next, err := c.poll(ctx, cursor)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			// The stream moved backwards, or the cursor predates retention. Both
+			// are recoverable by dropping the offset; failing here used to stop the
+			// whole bridge and leave it deaf until an operator intervened.
+			if errors.Is(err, ErrEpochReviewRequired) {
+				c.logger.Warn("telegram update stream moved backwards, resetting the offset")
+				if err := c.resetCursor(ctx, admission, &cursor); err != nil {
+					return err
+				}
+				if err := wait(ctx, retryDelay(attempt, 0)); err != nil {
+					return err
+				}
+				if attempt < 6 {
+					attempt++
+				}
+				continue
 			}
 			var classified domain.AdapterError
 			if !errors.As(err, &classified) || (classified.Class != domain.Transient && classified.Class != domain.RateLimited) {
@@ -122,6 +158,23 @@ func (c *Client) RunPolling(ctx context.Context, admission BatchStore, options P
 		lastContact, attempt = time.Now(), 0
 		if len(events) > 0 {
 			if err := admission.AcceptTelegramBatch(ctx, events, next, cursor.Epoch); err != nil {
+				// A busy or saturated store is a backpressure signal, not a reason to
+				// stop polling: ending the loop here left the bridge deaf until the
+				// operator restarted it by hand.
+				if classified := admissionError(ctx, err); isRetryable(classified) {
+					delay := retryDelay(attempt, 0)
+					if attempt < 6 {
+						attempt++
+					}
+					if err := wait(ctx, delay); err != nil {
+						return err
+					}
+					// Re-read the cursor: the previous batch may have been applied.
+					if fresh, err := admission.Cursor(ctx, "telegram"); err == nil && fresh.NextOffset > cursor.NextOffset {
+						cursor = fresh
+					}
+					continue
+				}
 				return admissionError(ctx, err)
 			}
 			cursor.NextOffset = next
@@ -129,6 +182,30 @@ func (c *Client) RunPolling(ctx context.Context, admission BatchStore, options P
 			return err
 		}
 	}
+}
+
+// resetCursor rewinds an unresumable cursor to offset zero while keeping its
+// epoch. Reusing the epoch matters: the epoch is part of the stored event payload,
+// so a new one would change the digest of an already admitted update and turn the
+// replay into a dedupe conflict. Rewinding is safe because admission is
+// idempotent - a replayed update resolves to the row it already created.
+func (c *Client) resetCursor(ctx context.Context, admission BatchStore, cursor *store.Cursor) error {
+	if err := admission.ResetCursor(ctx, "telegram", cursor.Epoch); err != nil {
+		return admissionError(ctx, err)
+	}
+	cursor.NextOffset = 0
+	return nil
+}
+
+// isRetryable reports whether an adapter error should be retried in place rather
+// than terminating the polling loop.
+func isRetryable(err error) bool {
+	var classified domain.AdapterError
+	if !errors.As(err, &classified) {
+		return false
+	}
+	class := classified.EffectiveClass()
+	return class == domain.Transient || class == domain.RateLimited
 }
 
 func admissionError(ctx context.Context, err error) error {
@@ -241,13 +318,23 @@ func (c *Client) poll(ctx context.Context, cursor store.Cursor) ([]domain.Event,
 	events := make([]domain.Event, 0, len(updates))
 	next := cursor.NextOffset
 	for _, raw := range updates {
+		// A single unparseable update must not stop the loop forever: the offset
+		// only advances after Normalize succeeds, so one bad update used to wedge
+		// ingestion permanently. Quarantine it instead and keep the stream moving.
 		event, err := Normalize(c.cfg, raw, cursor.Epoch)
 		if err != nil {
-			return nil, cursor.NextOffset, err
+			if updateIdentifier(raw) <= 0 {
+				return nil, cursor.NextOffset, err
+			}
+			event = NormalizeFallback(c.cfg, raw, cursor.Epoch, "invalid_payload")
 		}
 		id, _ := strconv.ParseInt(event.Key, 10, 64)
 		if id < next {
-			return nil, cursor.NextOffset, ErrEpochReviewRequired
+			// The API replayed an update we already acknowledged. Skip it instead of
+			// rewinding the cursor or failing the batch: rewinding would re-admit
+			// everything, and failing used to stop the bridge for good.
+			c.logger.Debug("skipping replayed telegram update", "update_id", id, "offset", next)
+			continue
 		}
 		if id == 1<<63-1 {
 			return nil, cursor.NextOffset, adapterError(domain.Permanent, "invalid_target")
@@ -256,4 +343,16 @@ func (c *Client) poll(ctx context.Context, cursor store.Cursor) ([]domain.Event,
 		events = append(events, event)
 	}
 	return events, next, nil
+}
+
+// updateIdentifier extracts the raw update id, which is the only field needed to
+// advance the offset past a payload the normalizer rejected.
+func updateIdentifier(raw json.RawMessage) int64 {
+	var envelope struct {
+		UpdateID int64 `json:"update_id"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil {
+		return 0
+	}
+	return envelope.UpdateID
 }
