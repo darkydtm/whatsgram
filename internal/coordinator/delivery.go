@@ -143,35 +143,103 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 		return domain.SendResult{}, nil, false
 	}
 	caption := content.Text
+	captionEntities := content.Entities
+	var overflow string
 	if media.UTF16Length(caption) > media.TelegramCaptionLimit {
-		primary, overflow := media.SplitCaption(caption, media.TelegramCaptionLimit)
-		caption = primary
-		if overflow != "" {
-			// The overflow is delivered by the caller as a follow-up note.
-			content.Text = overflow
-		}
+		primary, rest := media.SplitCaption(caption, media.TelegramCaptionLimit)
+		// Entities are UTF-16 spans into the original caption. After truncation a
+		// span can fall outside the part, which the adapter rejects as invalid, so
+		// keep only the spans that still fit and are rebased onto the new caption.
+		captionEntities = trimEntities(captionEntities, 0, media.UTF16Length(primary))
+		caption, overflow = primary, rest
 	}
+	var res domain.SendResult
 	if mediaRef.Kind == domain.MediaPhoto {
-		res, err := c.tgPort.SendPhoto(ctx, domain.SendPhotoRequest{
+		res, err = c.tgPort.SendPhoto(ctx, domain.SendPhotoRequest{
 			OperationKey:  delivery.OperationKey,
 			TelegramTopic: topic,
 			Caption:       caption,
-			Entities:      content.Entities,
+			Entities:      captionEntities,
 			FileName:      mediaRef.FileName,
 			Data:          data,
 		})
+	} else {
+		out := *mediaRef
+		out.Caption = caption
+		res, err = c.tgPort.SendMedia(ctx, domain.SendMediaRequest{
+			OperationKey:  delivery.OperationKey,
+			TelegramTopic: topic,
+			Media:         out,
+			Entities:      captionEntities,
+			Data:          data,
+		})
+	}
+	if err != nil {
 		return res, err, true
 	}
-	out := *mediaRef
-	out.Caption = caption
-	res, err := c.tgPort.SendMedia(ctx, domain.SendMediaRequest{
-		OperationKey:  delivery.OperationKey,
-		TelegramTopic: topic,
-		Media:         out,
-		Entities:      content.Entities,
-		Data:          data,
-	})
-	return res, err, true
+	if overflow != "" {
+		// The caption did not fit on the media message. Send the remainder as text
+		// parts now instead of dropping it: the caller returns as soon as media is
+		// handled and would never deliver an overflow left pending.
+		extra, err := c.sendTelegramTextParts(ctx, delivery, topic, overflow, domain.RoleCaptionOverflow)
+		if err != nil {
+			return res, err, true
+		}
+		res.Parts = append(res.Parts, extra...)
+	}
+	return res, nil, true
+}
+
+// trimEntities keeps the entities fully inside a UTF-16 span of a part and rebases
+// their offsets onto it.
+func trimEntities(entities []domain.TextEntity, start, length int) []domain.TextEntity {
+	if len(entities) == 0 || length <= 0 {
+		return nil
+	}
+	end := start + length
+	out := make([]domain.TextEntity, 0, len(entities))
+	for _, e := range entities {
+		if e.StartUTF16 < start || e.StartUTF16 >= end {
+			continue
+		}
+		stop := e.StartUTF16 + e.LengthUTF16
+		if stop > end {
+			stop = end
+		}
+		if stop <= e.StartUTF16 {
+			continue
+		}
+		e.StartUTF16 -= start
+		e.LengthUTF16 = stop - (e.StartUTF16 + start)
+		out = append(out, e)
+	}
+	return out
+}
+
+// sendTelegramTextParts splits text to the Telegram limit and sends each chunk,
+// returning the delivered parts so the caller can complete the delivery once.
+func (c *Coordinator) sendTelegramTextParts(ctx context.Context, delivery domain.Delivery, topic domain.TopicRef, text string, role string) ([]domain.DeliveredPart, error) {
+	chunks := media.SplitText(text, media.TelegramTextLimit)
+	parts := make([]domain.DeliveredPart, 0, len(chunks))
+	for i, chunk := range chunks {
+		if chunk == "" {
+			continue
+		}
+		res, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
+			OperationKey:  fmt.Sprintf("%s:overflow:%d", delivery.OperationKey, i),
+			TelegramTopic: topic,
+			Content:       domain.TextContent{Text: chunk},
+		})
+		if err != nil {
+			return parts, err
+		}
+		for _, p := range res.Parts {
+			p.Index = len(parts)
+			p.Role = role
+			parts = append(parts, p)
+		}
+	}
+	return parts, nil
 }
 
 func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery) (domain.SendResult, error) {
