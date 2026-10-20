@@ -567,6 +567,89 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: sendResp.Timestamp}, nil
 }
 
+// SendMedia uploads any media kind WhatsApp accepts and sends it to the chat.
+func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest) (domain.SendResult, error) {
+	if request.OperationKey == "" || !validID(request.WhatsAppSendID) || len(request.Data) == 0 || !request.Media.Kind.Valid() {
+		return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
+	}
+	chat, err := parseChat(request.WhatsAppChat)
+	if err != nil {
+		return domain.SendResult{}, err
+	}
+	mediaType := whatsmeow.MediaDocument
+	switch request.Media.Kind {
+	case domain.MediaPhoto:
+		mediaType = whatsmeow.MediaImage
+	case domain.MediaVideo, domain.MediaAnimation:
+		mediaType = whatsmeow.MediaVideo
+	case domain.MediaAudio, domain.MediaVoice:
+		mediaType = whatsmeow.MediaAudio
+	}
+	resp, err := c.network.Upload(ctx, request.Data, mediaType)
+	if err != nil {
+		return domain.SendResult{}, adapterError(domain.Transient, "not_connected")
+	}
+	fileLen := uint64(len(request.Data))
+	mime := request.Media.MimeType
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	msg := &waE2E.Message{}
+	switch request.Media.Kind {
+	case domain.MediaPhoto:
+		msg.ImageMessage = &waE2E.ImageMessage{
+			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime),
+			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
+			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
+		}
+	case domain.MediaVideo, domain.MediaAnimation:
+		msg.VideoMessage = &waE2E.VideoMessage{
+			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime),
+			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
+			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
+			Seconds: proto.Uint32(uint32(request.Media.Duration.Seconds())), Width: proto.Uint32(uint32(request.Media.Width)), Height: proto.Uint32(uint32(request.Media.Height)),
+			GifPlayback: proto.Bool(request.Media.Kind == domain.MediaAnimation),
+		}
+	case domain.MediaAudio, domain.MediaVoice:
+		msg.AudioMessage = &waE2E.AudioMessage{
+			Mimetype: proto.String(mime), PTT: proto.Bool(request.Media.Kind == domain.MediaVoice),
+			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
+			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
+			Seconds: proto.Uint32(uint32(request.Media.Duration.Seconds())),
+		}
+	case domain.MediaSticker:
+		msg.StickerMessage = &waE2E.StickerMessage{
+			Mimetype: proto.String(mime), URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath),
+			MediaKey: resp.MediaKey, FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256,
+			FileLength: proto.Uint64(fileLen), Width: proto.Uint32(uint32(request.Media.Width)), Height: proto.Uint32(uint32(request.Media.Height)),
+		}
+	default:
+		fileName := request.Media.FileName
+		if fileName == "" {
+			fileName = "file"
+		}
+		msg.DocumentMessage = &waE2E.DocumentMessage{
+			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime), FileName: proto.String(fileName),
+			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
+			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
+		}
+	}
+	sendResp, err := c.send(ctx, chat, msg, request.WhatsAppSendID)
+	if err != nil {
+		return domain.SendResult{}, err
+	}
+	author := sendResp.Sender
+	if author.IsEmpty() {
+		author = c.device.GetJID()
+	}
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
+	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanEditText | domain.CanRevoke | domain.CanReact}
+	if part.Validate() != nil || sendResp.ID != request.WhatsAppSendID {
+		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
+	}
+	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: sendResp.Timestamp}, nil
+}
+
 func (c *Client) send(ctx context.Context, chat types.JID, message *waE2E.Message, id string) (whatsmeow.SendResponse, error) {
 	c.mu.Lock()
 	terminal := c.terminal

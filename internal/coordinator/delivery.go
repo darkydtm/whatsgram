@@ -111,6 +111,69 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 	return nil
 }
 
+// sendTelegramMedia forwards WhatsApp media to Telegram. It returns handled=false
+// when the delivery carries no media, so the caller falls through to the text
+// path. A download failure that still has text is not fatal: the caption is sent
+// as a message with an explicit notice instead of silently dropping the message.
+func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Delivery, topic domain.TopicRef, content *domain.TextContent) (domain.SendResult, error, bool) {
+	if delivery.Platform != domain.Telegram {
+		return domain.SendResult{}, nil, false
+	}
+	mediaRef := delivery.Media
+	if mediaRef == nil {
+		// Deliveries planned before the contract carried media, and still sitting
+		// in a production outbox, only marked a photo in the operation key.
+		if !strings.Contains(delivery.OperationKey, ":photo") {
+			return domain.SendResult{}, nil, false
+		}
+		mediaRef = &domain.MediaRef{Kind: domain.MediaPhoto, MimeType: "image/jpeg"}
+	}
+	if len(delivery.RawPayload) == 0 {
+		// No envelope to download from: fall back to text, never drop.
+		if strings.TrimSpace(content.Text) == "" {
+			content.Text = fmt.Sprintf("[Media unavailable: %s]", mediaRef.Kind)
+		}
+		return domain.SendResult{}, nil, false
+	}
+	data, err := c.waPort.DownloadMedia(ctx, delivery.RawPayload)
+	if err != nil || len(data) == 0 {
+		if strings.TrimSpace(content.Text) == "" {
+			content.Text = fmt.Sprintf("[Media unavailable: %s]", mediaRef.Kind)
+		}
+		return domain.SendResult{}, nil, false
+	}
+	caption := content.Text
+	if media.UTF16Length(caption) > media.TelegramCaptionLimit {
+		primary, overflow := media.SplitCaption(caption, media.TelegramCaptionLimit)
+		caption = primary
+		if overflow != "" {
+			// The overflow is delivered by the caller as a follow-up note.
+			content.Text = overflow
+		}
+	}
+	if mediaRef.Kind == domain.MediaPhoto {
+		res, err := c.tgPort.SendPhoto(ctx, domain.SendPhotoRequest{
+			OperationKey:  delivery.OperationKey,
+			TelegramTopic: topic,
+			Caption:       caption,
+			Entities:      content.Entities,
+			FileName:      mediaRef.FileName,
+			Data:          data,
+		})
+		return res, err, true
+	}
+	out := *mediaRef
+	out.Caption = caption
+	res, err := c.tgPort.SendMedia(ctx, domain.SendMediaRequest{
+		OperationKey:  delivery.OperationKey,
+		TelegramTopic: topic,
+		Media:         out,
+		Entities:      content.Entities,
+		Data:          data,
+	})
+	return res, err, true
+}
+
 func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery) (domain.SendResult, error) {
 	topic := domain.TopicRef{
 		ChatID:     c.cfg.Telegram.ChatID,
@@ -131,20 +194,8 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 			content = c.resolveReplyTo(ctx, domain.Telegram, *delivery.Text)
 		}
 
-		isPhoto := strings.Contains(delivery.OperationKey, ":photo")
-		if isPhoto && len(delivery.RawPayload) > 0 {
-			photoData, err := c.waPort.DownloadMedia(ctx, delivery.RawPayload)
-			if err == nil && len(photoData) > 0 {
-				req := domain.SendPhotoRequest{
-					OperationKey:  delivery.OperationKey,
-					TelegramTopic: topic,
-					Caption:       content.Text,
-					Entities:      content.Entities,
-					FileName:      "photo.jpg",
-					Data:          photoData,
-				}
-				return c.tgPort.SendPhoto(ctx, req)
-			}
+		if mediaResult, err, handled := c.sendTelegramMedia(ctx, delivery, topic, &content); handled {
+			return mediaResult, err
 		}
 
 		isCaption := strings.Contains(delivery.OperationKey, "caption")

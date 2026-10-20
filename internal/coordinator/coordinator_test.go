@@ -30,20 +30,21 @@ type telegramReactionCall struct {
 }
 
 type fakeTelegramPort struct {
-	mu              sync.Mutex
-	createdTopics   []domain.TopicRef
-	nextThreadID    int64
-	nextMsgID       int64
-	sentRequests    []domain.SendTextRequest
-	sentPhotos      []domain.SendPhotoRequest
-	sendErr         error
-	sendPhotoErr    error
-	editedMessages  []telegramEditCall
-	editErr         error
-	deletedMessages []domain.MessageRef
-	deleteErr       error
-	reactions       []telegramReactionCall
-	reactionErr     error
+	mu                 sync.Mutex
+	createdTopics      []domain.TopicRef
+	nextThreadID       int64
+	nextMsgID          int64
+	sentRequests       []domain.SendTextRequest
+	sentPhotos         []domain.SendPhotoRequest
+	sentMedia          []domain.SendMediaRequest
+	sendErr            error
+	sendPhotoErr       error
+	editedMessages     []telegramEditCall
+	editErr            error
+	deletedMessages    []domain.MessageRef
+	deleteErr          error
+	reactions          []telegramReactionCall
+	reactionErr        error
 	editedMetaMessages []telegramMetaEditCall
 }
 
@@ -142,6 +143,27 @@ func (f *fakeTelegramPort) LastSentRequest() domain.SendTextRequest {
 	return f.sentRequests[len(f.sentRequests)-1]
 }
 
+func (f *fakeTelegramPort) SendMedia(ctx context.Context, req domain.SendMediaRequest) (domain.SendResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sendPhotoErr != nil {
+		return domain.SendResult{}, f.sendPhotoErr
+	}
+	f.nextMsgID++
+	f.sentMedia = append(f.sentMedia, req)
+	part := domain.DeliveredPart{
+		Ref: domain.MessageRef{
+			Platform: domain.Telegram,
+			Chat:     strconv.FormatInt(req.TelegramTopic.ChatID, 10),
+			Author:   strconv.FormatInt(req.TelegramTopic.ChatID, 10),
+			ID:       strconv.FormatInt(f.nextMsgID, 10),
+		},
+		Role:        domain.RolePrimary,
+		BridgeOwned: true,
+	}
+	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now()}, nil
+}
+
 func (f *fakeTelegramPort) SendPhoto(ctx context.Context, req domain.SendPhotoRequest) (domain.SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -238,6 +260,7 @@ type fakeWhatsAppPort struct {
 	groups          map[string]domain.GroupMeta
 	commonGroups    map[string][]domain.GroupMeta
 	avatars         map[string][]byte
+	sentMedia       []domain.SendMediaRequest
 }
 
 func (f *fakeWhatsAppPort) Run(ctx context.Context, sink domain.EventSink) error {
@@ -373,6 +396,23 @@ func (f *fakeWhatsAppPort) GetAvatar(ctx context.Context, jid string) ([]byte, e
 
 func (f *fakeWhatsAppPort) DownloadMedia(ctx context.Context, payload []byte) ([]byte, error) {
 	return []byte("fake-downloaded-media"), nil
+}
+
+func (f *fakeWhatsAppPort) SendMedia(ctx context.Context, req domain.SendMediaRequest) (domain.SendResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentMedia = append(f.sentMedia, req)
+	part := domain.DeliveredPart{
+		Ref: domain.MessageRef{
+			Platform: domain.WhatsApp,
+			Chat:     req.WhatsAppChat,
+			Author:   req.WhatsAppChat,
+			ID:       req.WhatsAppSendID,
+		},
+		Role:        domain.RolePrimary,
+		BridgeOwned: true,
+	}
+	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now()}, nil
 }
 
 func (f *fakeWhatsAppPort) SendPhoto(ctx context.Context, req domain.SendPhotoRequest) (domain.SendResult, error) {

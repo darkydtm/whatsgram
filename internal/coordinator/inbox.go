@@ -92,6 +92,9 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 
 	chat, err := c.store.ChatByTopic(ctx, chatID, threadID)
 	if err != nil || chat.State != store.ChatActive || chat.WhatsAppJID == "" {
+		// Never complete silently: an unroutable message is data the user typed.
+		// Tell them where it went wrong instead of swallowing the update.
+		c.notifyUnroutable(ctx, e, threadID)
 		return c.completeInbox(ctx, e, token, now)
 	}
 
@@ -314,7 +317,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	if textContent == nil && rawText != "" {
 		textContent = &domain.TextContent{Text: rawText}
 	}
-	if textContent == nil {
+	if textContent == nil && e.Media == nil {
 		reason := "unknown format"
 		if len(e.Metadata) > 0 {
 			var m struct {
@@ -329,6 +332,9 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 			fallbackNotice = "[Unsupported animated sticker: forwarded as fallback]"
 		}
 		textContent = &domain.TextContent{Text: fallbackNotice}
+	}
+	if textContent == nil {
+		textContent = &domain.TextContent{}
 	}
 
 	if textContent.ReplyTo != nil && textContent.ReplyTo.Platform != domain.WhatsApp {
@@ -616,6 +622,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 			TopicGeneration: chat.Generation,
 			ExpectedVersion: e.Version,
 			Text:            formatted,
+			Media:           e.Media,
 			EchoActor:       chat.WhatsAppJID,
 			RawPayload:      e.Raw,
 		}
@@ -665,6 +672,23 @@ func (c *Coordinator) isBridgeDispatched(ctx context.Context, e domain.Event, ta
 			}
 		}
 		return false
+	}
+}
+
+// notifyUnroutable tells the user their message could not be routed, instead of
+// completing the inbox row in silence. It never fails the handler: a missing
+// notice must not stall the queue.
+func (c *Coordinator) notifyUnroutable(ctx context.Context, e domain.Event, threadID int64) {
+	if e.Source != domain.Telegram || threadID <= 0 || e.Kind != domain.MessageCreate && e.Kind != domain.MessageEdit {
+		return
+	}
+	text := "⚠️ This topic is not linked to a WhatsApp chat, so nothing was forwarded. Use /bind in the meta topic first."
+	if _, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
+		OperationKey:  fmt.Sprintf("unroutable:%d", e.InboxID),
+		TelegramTopic: domain.TopicRef{ChatID: c.cfg.Telegram.ChatID, ThreadID: threadID},
+		Content:       domain.TextContent{Text: text},
+	}); err != nil {
+		_ = err
 	}
 }
 
