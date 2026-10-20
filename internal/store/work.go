@@ -408,7 +408,7 @@ func (s *Store) insertDelivery(ctx context.Context, tx *sql.Tx, inboxID int64, d
 		return safe(err)
 	}
 	var count, bytes int64
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(length(payload)),0) FROM bridge_outbox WHERE state NOT IN ('succeeded','dead','superseded')").Scan(&count, &bytes); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(length(payload)),0) FROM bridge_outbox WHERE state IN ('pending','leased','sending')").Scan(&count, &bytes); err != nil {
 		return safe(err)
 	}
 	if count >= int64(s.options.MaxOutboxCount) || int64(len(payload)) > s.options.MaxOutboxBytes-bytes {

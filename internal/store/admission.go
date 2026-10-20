@@ -79,7 +79,17 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 		return domain.Admission{}, safe(err)
 	}
 	if count >= int64(s.options.MaxInboxCount) || int64(len(payload)) > s.options.MaxInboxBytes-bytes {
-		return domain.Admission{}, ErrSaturated
+		// Quarantined rows are terminal, so they must never wedge ingestion: evict
+		// the oldest ones to make room rather than refusing valid traffic forever.
+		if err := evictQuarantined(ctx, tx, int64(len(payload)), s.options); err != nil {
+			return domain.Admission{}, err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(length(payload)),0) FROM bridge_inbox WHERE state IN ('pending','leased','quarantined')").Scan(&count, &bytes); err != nil {
+			return domain.Admission{}, safe(err)
+		}
+		if count >= int64(s.options.MaxInboxCount) || int64(len(payload)) > s.options.MaxInboxBytes-bytes {
+			return domain.Admission{}, ErrSaturated
+		}
 	}
 	target := string(e.Source) + ":" + e.Chat
 	if e.Target != nil {
@@ -95,6 +105,33 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 	}
 	id, err = result.LastInsertId()
 	return domain.Admission{Inserted: true, InboxID: id}, safe(err)
+}
+
+// evictQuarantined deletes the oldest quarantined inbox rows until at least
+// needBytes are free. Quarantined rows are terminal diagnostics, never work, so
+// dropping them cannot lose deliverable data.
+func evictQuarantined(ctx context.Context, tx *sql.Tx, needBytes int64, options Options) error {
+	for {
+		var count, bytes int64
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(length(payload)),0) FROM bridge_inbox WHERE state IN ('pending','leased','quarantined')").Scan(&count, &bytes); err != nil {
+			return safe(err)
+		}
+		if count < int64(options.MaxInboxCount) && needBytes <= options.MaxInboxBytes-bytes {
+			return nil
+		}
+		result, err := tx.ExecContext(ctx, "DELETE FROM bridge_inbox WHERE id=(SELECT id FROM bridge_inbox WHERE state='quarantined' ORDER BY id LIMIT 1)")
+		if err != nil {
+			return safe(err)
+		}
+		removed, err := result.RowsAffected()
+		if err != nil {
+			return safe(err)
+		}
+		if removed == 0 {
+			// nothing left to evict; the caller decides saturation
+			return nil
+		}
+	}
 }
 func (s *Store) AcceptTelegramBatch(ctx context.Context, events []domain.Event, nextOffset int64, epoch string) error {
 	if nextOffset < 0 || epoch == "" || len(epoch) > 256 || len(events) > s.options.MaxInboxCount {
