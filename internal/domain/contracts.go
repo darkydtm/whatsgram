@@ -93,14 +93,56 @@ const (
 	TopicState      EventKind = "topic.state"
 	MessageKeep     EventKind = "message.keep"
 	TelegramCommand EventKind = "telegram.command"
+	KindUnsupported EventKind = "unsupported"
 )
 
 func (k EventKind) Known() bool {
 	switch k {
-	case MessageCreate, MessageEdit, MessageRevoke, ReactionSet, ChatDiscovered, ChatTitle, ChatTimer, TopicState, MessageKeep, TelegramCommand:
+	case MessageCreate, MessageEdit, MessageRevoke, ReactionSet, ChatDiscovered, ChatTitle, ChatTimer, TopicState, MessageKeep, TelegramCommand, KindUnsupported:
 		return true
 	}
 	return false
+}
+
+type MediaKind string
+
+const (
+	MediaPhoto     MediaKind = "photo"
+	MediaVideo     MediaKind = "video"
+	MediaAudio     MediaKind = "audio"
+	MediaVoice     MediaKind = "voice"
+	MediaDocument  MediaKind = "document"
+	MediaSticker   MediaKind = "sticker"
+	MediaAnimation MediaKind = "animation"
+)
+
+func (m MediaKind) Valid() bool {
+	switch m {
+	case MediaPhoto, MediaVideo, MediaAudio, MediaVoice, MediaDocument, MediaSticker, MediaAnimation:
+		return true
+	}
+	return false
+}
+
+// MediaRef describes media attached to an event or a delivery. The bytes are
+// never carried here: RawPayload on the delivery holds the adapter envelope that
+// the target adapter knows how to download from.
+type MediaRef struct {
+	Kind     MediaKind
+	MimeType string
+	FileName string
+	Caption  string
+	Duration time.Duration
+	Width    int
+	Height   int
+	Bytes    int64
+}
+
+func (m MediaRef) Validate() error {
+	if !m.Kind.Valid() || len(m.MimeType) > 256 || len(m.FileName) > 512 || len(m.Caption) > MaxEventBytes || m.Duration < 0 || m.Width < 0 || m.Height < 0 || m.Bytes < 0 {
+		return ErrInvalid
+	}
+	return nil
 }
 
 type Event struct {
@@ -114,6 +156,7 @@ type Event struct {
 	OccurredAt       time.Time
 	Version          SourceVersion
 	Text             *TextContent
+	Media            *MediaRef
 	Metadata         []byte
 	Raw              []byte
 	TelegramThreadID int64 `json:",omitempty"`
@@ -136,6 +179,9 @@ func (e Event) Validate() error {
 		return ErrInvalid
 	}
 	if e.Text != nil && e.Text.Validate() != nil {
+		return ErrInvalid
+	}
+	if e.Media != nil && e.Media.Validate() != nil {
 		return ErrInvalid
 	}
 	return nil
@@ -243,6 +289,16 @@ type SendPhotoRequest struct {
 	Data           []byte
 }
 
+type SendMediaRequest struct {
+	OperationKey   string
+	TelegramTopic  TopicRef
+	WhatsAppChat   string
+	WhatsAppSendID string
+	Media          MediaRef
+	Entities       []TextEntity
+	Data           []byte
+}
+
 const (
 	RolePrimary         = "primary"
 	RoleMedia           = "media"
@@ -296,6 +352,7 @@ type TelegramPort interface {
 	RenameTopic(context.Context, TopicRef, string) error
 	SendText(context.Context, SendTextRequest) (SendResult, error)
 	SendPhoto(context.Context, SendPhotoRequest) (SendResult, error)
+	SendMedia(context.Context, SendMediaRequest) (SendResult, error)
 	EditText(context.Context, MessageRef, TextContent) error
 	Delete(context.Context, MessageRef) error
 	SetOwnReaction(context.Context, MessageRef, string) error
@@ -309,6 +366,7 @@ type WhatsAppPort interface {
 	AllocateSendID() string
 	SendText(context.Context, SendTextRequest) (SendResult, error)
 	SendPhoto(context.Context, SendPhotoRequest) (SendResult, error)
+	SendMedia(context.Context, SendMediaRequest) (SendResult, error)
 	EditOwnText(context.Context, MessageRef, TextContent, string) error
 	Revoke(context.Context, MessageRef, string) error
 	SetOwnReaction(context.Context, MessageRef, string, string) error
@@ -350,18 +408,26 @@ type AdapterError struct {
 }
 
 func (e AdapterError) Error() string {
-	class := e.Class
-	switch class {
+	return string(e.EffectiveClass()) + ": " + e.effectiveCode()
+}
+
+// EffectiveClass returns the class the retry logic must use, defaulting an
+// unset or unknown class to Permanent so a zero value can never be mistaken
+// for a retryable failure.
+func (e AdapterError) EffectiveClass() ErrorClass {
+	switch e.Class {
 	case Transient, RateLimited, Permission, Permanent, Conflict, Uncertain:
-	default:
-		class = Permanent
+		return e.Class
 	}
-	code := "adapter_error"
+	return Permanent
+}
+
+func (e AdapterError) effectiveCode() string {
 	switch e.Code {
 	case "not_connected", "rate_limited", "permission_denied", "invalid_target", "lease_lost", "saturated", "busy", "storage", "conflict", "uncertain":
-		code = e.Code
+		return e.Code
 	}
-	return string(class) + ": " + code
+	return "adapter_error"
 }
 func (e AdapterError) Format(s fmt.State, _ rune) { io.WriteString(s, e.Error()) }
 func (e AdapterError) Unwrap() error              { return e.Cause }
@@ -378,6 +444,7 @@ type Delivery struct {
 	Target          *MessageRef
 	ExpectedVersion SourceVersion
 	Text            *TextContent
+	Media           *MediaRef
 	WhatsAppSendID  string
 	EchoActor       string
 	RawPayload      []byte `json:",omitempty"`
