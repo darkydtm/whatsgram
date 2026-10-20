@@ -393,7 +393,7 @@ func (s *Store) insertDelivery(ctx context.Context, tx *sql.Tx, inboxID int64, d
 		}
 	}
 	payload, err := marshalDelivery(d)
-	if err != nil || len(payload) > domain.MaxEventBytes {
+	if err != nil || len(payload) > domain.MaxEncodedEventBytes {
 		return ErrInvalid
 	}
 	var existing []byte

@@ -20,6 +20,7 @@ type storedEvent struct {
 	OccurredAt       time.Time
 	Version          domain.SourceVersion
 	Text             *storedText
+	Media            *domain.MediaRef `json:",omitempty"`
 	Metadata         []byte
 	Raw              []byte
 	TelegramThreadID int64 `json:",omitempty"`
@@ -37,6 +38,7 @@ type storedDelivery struct {
 	Target          *domain.MessageRef
 	ExpectedVersion domain.SourceVersion
 	Text            *storedText
+	Media           *domain.MediaRef `json:",omitempty"`
 	WhatsAppSendID  string
 	EchoActor       string
 	RawPayload      []byte `json:",omitempty"`
@@ -46,7 +48,7 @@ type storedDelivery struct {
 }
 
 func marshalEvent(e domain.Event) ([]byte, error) {
-	return json.Marshal(storedEvent{e.InboxID, e.Key, e.Source, e.Kind, e.Chat, e.Target, e.Actor, e.OccurredAt, e.Version, (*storedText)(e.Text), e.Metadata, e.Raw, e.TelegramThreadID})
+	return json.Marshal(storedEvent{e.InboxID, e.Key, e.Source, e.Kind, e.Chat, e.Target, e.Actor, e.OccurredAt, e.Version, (*storedText)(e.Text), e.Media, e.Metadata, e.Raw, e.TelegramThreadID})
 }
 
 func marshalText(text *domain.TextContent) ([]byte, error) {
@@ -54,5 +56,5 @@ func marshalText(text *domain.TextContent) ([]byte, error) {
 }
 
 func marshalDelivery(d domain.Delivery) ([]byte, error) {
-	return json.Marshal(storedDelivery{d.ID, d.OperationKey, d.Platform, d.Kind, d.ChatID, d.TopicGeneration, d.MessageID, d.DependsOnID, d.Target, d.ExpectedVersion, (*storedText)(d.Text), d.WhatsAppSendID, d.EchoActor, d.RawPayload, d.LeaseToken, d.LeaseUntil, d.SendStartedAt})
+	return json.Marshal(storedDelivery{d.ID, d.OperationKey, d.Platform, d.Kind, d.ChatID, d.TopicGeneration, d.MessageID, d.DependsOnID, d.Target, d.ExpectedVersion, (*storedText)(d.Text), d.Media, d.WhatsAppSendID, d.EchoActor, d.RawPayload, d.LeaseToken, d.LeaseUntil, d.SendStartedAt})
 }

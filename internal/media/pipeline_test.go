@@ -54,19 +54,26 @@ func TestSplitText(t *testing.T) {
 		t.Fatalf("expected 1 chunk, got %v", chunks)
 	}
 
-	// 3. Multi-chunk splitting with unicode runes
+	// 3. Multi-chunk splitting with unicode runes: Telegram counts UTF-16 units,
+	// so an emoji occupies two units and a 50-unit chunk holds 25 of them.
 	runes := []rune{}
 	for i := 0; i < 150; i++ {
 		runes = append(runes, '🚀')
 	}
 	chunks = SplitText(string(runes), 50)
-	if len(chunks) != 3 {
-		t.Fatalf("expected 3 chunks, got %d", len(chunks))
+	if len(chunks) != 6 {
+		t.Fatalf("expected 6 chunks, got %d", len(chunks))
 	}
 	for i, c := range chunks {
-		if len([]rune(c)) != 50 {
-			t.Fatalf("chunk %d has length %d != 50", i, len([]rune(c)))
+		if got := UTF16Length(c); got > 50 {
+			t.Fatalf("chunk %d has %d UTF-16 units, limit is 50", i, got)
 		}
+		if len([]rune(c)) != 25 {
+			t.Fatalf("chunk %d has %d runes, want 25 emoji", i, len([]rune(c)))
+		}
+	}
+	if joined := strings.Join(chunks, ""); joined != string(runes) {
+		t.Fatal("split must not lose or duplicate runes")
 	}
 }
 

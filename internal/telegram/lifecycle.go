@@ -21,7 +21,7 @@ func (c *Client) BindParts(parts PartStore) {
 }
 
 func (c *Client) mapped(ctx context.Context, ref domain.MessageRef, capability uint64) (int64, int, error) {
-	if _, err := c.identity(); err != nil {
+	if _, err := c.ensureIdentity(ctx); err != nil {
 		return 0, 0, err
 	}
 	chat, message, err := c.target(ref)
@@ -41,9 +41,6 @@ func (c *Client) mapped(ctx context.Context, ref domain.MessageRef, capability u
 	}
 	if part.Validate() != nil || part.Ref != ref || part.Deleted || part.Retired || part.Capabilities&capability == 0 || (capability == domain.CanEditText && (!part.BridgeOwned || ref.Author != strconv.FormatInt(botID, 10))) {
 		return 0, 0, adapterError(domain.Permission, "permission_denied")
-	}
-	if err := c.Initialize(ctx); err != nil {
-		return 0, 0, err
 	}
 	return chat, message, nil
 }
@@ -117,10 +114,7 @@ func (c *Client) CreateTopic(ctx context.Context, chatID int64, name string) (do
 	if chatID != c.cfg.ChatID || !validName(name) {
 		return domain.TopicRef{}, adapterError(domain.Permanent, "invalid_target")
 	}
-	if _, err := c.identity(); err != nil {
-		return domain.TopicRef{}, err
-	}
-	if err := c.Initialize(ctx); err != nil {
+	if _, err := c.ensureIdentity(ctx); err != nil {
 		return domain.TopicRef{}, err
 	}
 	if err := c.limiter.wait(ctx, true); err != nil {
@@ -141,10 +135,7 @@ func (c *Client) RenameTopic(ctx context.Context, topic domain.TopicRef, name st
 	if topic.ChatID != c.cfg.ChatID || topic.ThreadID <= 0 || topic.Generation < 0 || !validName(name) {
 		return adapterError(domain.Permanent, "invalid_target")
 	}
-	if _, err := c.identity(); err != nil {
-		return err
-	}
-	if err := c.Initialize(ctx); err != nil {
+	if _, err := c.ensureIdentity(ctx); err != nil {
 		return err
 	}
 	if err := c.limiter.wait(ctx, true); err != nil {
@@ -161,9 +152,6 @@ func (c *Client) RenameTopic(ctx context.Context, topic domain.TopicRef, name st
 func (c *Client) EditMetaMessage(ctx context.Context, topic domain.TopicRef, messageID int, isPhoto bool, content domain.TextContent) error {
 	if topic.ChatID == 0 || messageID <= 0 || content.Validate() != nil {
 		return adapterError(domain.Permanent, "invalid_target")
-	}
-	if err := c.Initialize(ctx); err != nil {
-		return err
 	}
 	if err := c.limiter.wait(ctx, false); err != nil {
 		return err

@@ -146,15 +146,30 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 	return result, nil
 }
 
+// commandLike reports whether an update is a bot command. A leading slash alone
+// is not enough: "/dev/null is a path" is a sentence, not a command, and the old
+// prefix test also stripped the photo off every captioned image whose caption
+// began with a slash. Commands are recognised by a leading bot_command entity or
+// by a leading slash whose first token contains no second slash.
 func commandLike(message *models.Message) bool {
-	if strings.HasPrefix(strings.TrimSpace(message.Text), "/") || strings.HasPrefix(strings.TrimSpace(message.Caption), "/") {
-		return true
-	}
 	for _, entities := range [][]models.MessageEntity{message.Entities, message.CaptionEntities} {
 		for _, entity := range entities {
-			if entity.Type == models.MessageEntityTypeBotCommand {
+			if entity.Type == models.MessageEntityTypeBotCommand && entity.Offset == 0 && entity.Length > 0 {
 				return true
 			}
+		}
+	}
+	for _, text := range []string{message.Text, message.Caption} {
+		trimmed := strings.TrimSpace(text)
+		if !strings.HasPrefix(trimmed, "/") || len(trimmed) < 2 {
+			continue
+		}
+		token := trimmed
+		if idx := strings.IndexAny(token, " 	\r\n"); idx >= 0 {
+			token = token[:idx]
+		}
+		if !strings.Contains(token[1:], "/") {
+			return true
 		}
 	}
 	return false

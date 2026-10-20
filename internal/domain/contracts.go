@@ -19,6 +19,12 @@ var (
 
 const MaxEventBytes = 1 << 20
 
+// MaxEncodedEventBytes bounds the JSON form of an event. The store persists
+// events as JSON, where a []byte becomes base64 and grows by a third, so the
+// encoded ceiling must be higher than the decoded one; otherwise Validate
+// admits a payload the only writer then refuses.
+const MaxEncodedEventBytes = 2 << 20
+
 type Platform string
 
 const (

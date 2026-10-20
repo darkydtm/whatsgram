@@ -129,7 +129,7 @@ func (s *Store) CompleteDelivery(ctx context.Context, id int64, token string, c 
 		}
 	}
 	result, err := json.Marshal(c)
-	if err != nil || len(result) > domain.MaxEventBytes {
+	if err != nil || len(result) > domain.MaxEncodedEventBytes {
 		return ErrInvalid
 	}
 	if err := changed(tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='succeeded',result=?,lease_token=NULL,lease_until_ms=NULL WHERE id=? AND state='sending' AND lease_token=? AND lease_until_ms>?", result, id, token, fenceTime(now).UnixMilli())); err != nil {

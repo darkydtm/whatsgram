@@ -99,6 +99,7 @@ func TestSendTextRejectsInvalidOrUninitializedTargetsBeforeWire(t *testing.T) {
 	if _, err := c.SendText(context.Background(), request); err == nil {
 		t.Fatal("uninitialized send")
 	}
+	tlsFailure := mutations.Load()
 	if err := c.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +114,8 @@ func TestSendTextRejectsInvalidOrUninitializedTargetsBeforeWire(t *testing.T) {
 			t.Fatal("invalid send")
 		}
 	}
-	if mutations.Load() != 0 {
-		t.Fatal("invalid request reached wire")
+	if mutations.Load() != tlsFailure {
+		t.Fatalf("invalid request reached wire: %d mutations, want %d", mutations.Load(), tlsFailure)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

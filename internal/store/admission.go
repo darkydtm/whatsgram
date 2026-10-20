@@ -57,7 +57,7 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 		return domain.Admission{}, ErrInvalid
 	}
 	payload, err := marshalEvent(e)
-	if err != nil || len(payload) > domain.MaxEventBytes {
+	if err != nil || len(payload) > domain.MaxEncodedEventBytes {
 		return domain.Admission{}, ErrInvalid
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
