@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"time"
 )
 
@@ -13,6 +14,10 @@ import (
 type FFmpeg struct {
 	Path    string
 	Timeout time.Duration
+	// MaxDuration caps the length of what is written out. A voice note claiming a
+	// ten-hour duration is a hostile input: ffmpeg would spend that whole time
+	// encoding before the process timeout ever fired.
+	MaxDuration time.Duration
 }
 
 // NewFFmpeg creates an FFmpeg instance.
@@ -34,9 +39,18 @@ func NewFFmpeg(path string, timeout time.Duration) *FFmpeg {
 }
 
 // run executes ffmpeg command with args using direct exec.CommandContext (no shell interpolation).
+// Every caller passes the destination path last, so the duration cap is inserted
+// there as an output option.
 func (f *FFmpeg) run(ctx context.Context, args ...string) error {
 	runCtx, cancel := context.WithTimeout(ctx, f.Timeout)
 	defer cancel()
+
+	if f.MaxDuration > 0 && len(args) >= 2 {
+		capped := make([]string, 0, len(args)+2)
+		capped = append(capped, args[:len(args)-1]...)
+		capped = append(capped, "-t", strconv.FormatFloat(f.MaxDuration.Seconds(), 'f', 3, 64), args[len(args)-1])
+		args = capped
+	}
 
 	cmd := exec.CommandContext(runCtx, f.Path, args...)
 	var stderr bytes.Buffer

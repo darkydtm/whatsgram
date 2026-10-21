@@ -16,7 +16,10 @@ import (
 type Pipeline struct {
 	scratchDir string
 	ffmpeg     *FFmpeg
-	mu         sync.Mutex
+	// slots bounds concurrent transcode jobs. ffmpeg is CPU bound and each job can
+	// run for a minute, so an unbounded fan-out stalls every other delivery.
+	slots chan struct{}
+	mu    sync.Mutex
 }
 
 // NewPipeline initializes a new Pipeline.
@@ -34,6 +37,28 @@ func NewPipeline(scratchDir string, ffmpeg *FFmpeg) (*Pipeline, error) {
 		scratchDir: scratchDir,
 		ffmpeg:     ffmpeg,
 	}, nil
+}
+
+// WithWorkers sets how many conversions may run at once. A value below one keeps
+// the previous unbounded behaviour, which is what tests rely on.
+func (p *Pipeline) WithWorkers(n int) *Pipeline {
+	if n > 0 {
+		p.slots = make(chan struct{}, n)
+	}
+	return p
+}
+
+// acquire waits for a conversion slot and returns its release function.
+func (p *Pipeline) acquire(ctx context.Context) (func(), error) {
+	if p.slots == nil {
+		return func() {}, nil
+	}
+	select {
+	case p.slots <- struct{}{}:
+		return func() { <-p.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // ScratchDir returns the root scratch directory.
@@ -91,6 +116,12 @@ func (p *Pipeline) WriteToTemp(r io.Reader, maxBytes int64, prefix, ext string) 
 
 // ProcessVoiceWAToTG converts a WhatsApp Opus audio/ogg into Telegram voice format (OGG Opus).
 func (p *Pipeline) ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size int64) (*MediaFile, error) {
+	release, err := p.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	if size > MaxTelegramBotFileSize {
 		return nil, ErrFileTooLarge
 	}
@@ -138,6 +169,12 @@ func (p *Pipeline) ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size i
 
 // ProcessVoiceTGToWA converts Telegram voice/audio into WhatsApp PTT format (OGG Opus mono 48kHz).
 func (p *Pipeline) ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size int64) (*MediaFile, error) {
+	release, err := p.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	if size > MaxWhatsAppMediaSize {
 		return nil, ErrFileTooLarge
 	}
@@ -185,6 +222,12 @@ func (p *Pipeline) ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size i
 
 // ProcessVideo transcodes video to standard MP4 H.264/AAC. If isVideoNote is true, converts to round 1:1 format.
 func (p *Pipeline) ProcessVideo(ctx context.Context, src io.Reader, size int64, isVideoNote bool) (*MediaFile, error) {
+	release, err := p.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	limit := int64(MaxTelegramBotFileSize)
 	if size > limit {
 		return nil, ErrFileTooLarge

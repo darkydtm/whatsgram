@@ -198,7 +198,12 @@ func main() {
 	// The pipeline owns temp files and ffmpeg. A failure to create it is fatal:
 	// every later media conversion would fail the same way, and the coordinator
 	// would silently fall back to forwarding unconverted bytes.
-	pipeline, err := media.NewPipeline(cfg.Media.TempDir, media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout))
+	ffmpeg := media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout)
+	// Applied here rather than inside the pipeline so the limit stays a
+	// configuration decision: a long recording is capped instead of occupying a
+	// worker for its whole duration.
+	ffmpeg.MaxDuration = cfg.Media.MaxDuration
+	pipeline, err := media.NewPipeline(cfg.Media.TempDir, ffmpeg)
 	if err != nil {
 		logger.Error("failed to initialize media pipeline", "error", err)
 		os.Exit(1)
@@ -263,7 +268,7 @@ func main() {
 		waClient,
 		policy,
 		coordinator.WithLeaseDuration(deliveryLease(cfg.Runtime.OperationTimeout)),
-		coordinator.WithTranscoder(pipeline),
+		coordinator.WithTranscoder(pipeline.WithWorkers(cfg.Media.Workers)),
 	)
 	if err != nil {
 		logger.Error("failed to initialize coordinator", "error", err)

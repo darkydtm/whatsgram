@@ -326,6 +326,9 @@ const (
 	maxUploadBytes = 50 * 1024 * 1024
 	// maxTextUnits is the text limit in UTF-16 units.
 	maxTextUnits = 4096
+	// maxDownloadBytes is the Bot API getFile cap: a bot cannot download a larger
+	// file, so a bigger response body means a misbehaving endpoint.
+	maxDownloadBytes = 20 * 1024 * 1024
 	// maxCaptionUnits is the caption limit in UTF-16 units.
 	maxCaptionUnits = 1024
 	// identityTTL bounds how long the cached bot identity and forum chat are
@@ -496,7 +499,21 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error
 	if resp.StatusCode != http.StatusOK {
 		return nil, adapterError(domain.Transient, "download_failed")
 	}
-	return io.ReadAll(resp.Body)
+	// The Bot API refuses getFile for anything over 20 MiB, so a larger body can
+	// only be a misbehaving endpoint. Read it with a cap instead of io.ReadAll:
+	// an unbounded read lets that endpoint decide how much of this process's
+	// memory to consume.
+	if resp.ContentLength > maxDownloadBytes {
+		return nil, adapterError(domain.Permanent, "file_too_large")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes+1))
+	if err != nil {
+		return nil, classify(ctx, err, false)
+	}
+	if int64(len(body)) > maxDownloadBytes {
+		return nil, adapterError(domain.Permanent, "file_too_large")
+	}
+	return body, nil
 }
 
 func (c *Client) target(ref domain.MessageRef) (int64, int, error) {
