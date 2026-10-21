@@ -85,6 +85,21 @@ func (c Config) Validate() error {
 			return errors.New("invalid " + limit.field)
 		}
 	}
+	// An upper bound alone is not enough: the adapter refuses a reconnect base below
+	// one millisecond and the store refuses a busy timeout below one, so a config
+	// that passed validation still died at startup with an error naming no field.
+	for _, limit := range []struct {
+		field string
+		value int64
+		min   int64
+	}{
+		{"runtime.retry_base", int64(c.Runtime.RetryBase), int64(time.Millisecond)},
+		{"database.busy_timeout", int64(c.Database.BusyTimeout), int64(time.Millisecond)},
+	} {
+		if limit.value < limit.min {
+			return errors.New("invalid " + limit.field)
+		}
+	}
 	if c.Runtime.RetryBase > c.Runtime.RetryMax {
 		return errors.New("invalid runtime retry limits")
 	}

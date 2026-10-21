@@ -52,3 +52,23 @@ func TestValidateResources(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Validation has to agree with the adapters that consume the values. A reconnect
+// base below one millisecond, or a busy timeout below that, passes an upper-bound
+// check but is refused by whatsapp.New and store.Open, and the startup error names
+// no field.
+func TestLowerBoundsMatchAdapterRequirements(t *testing.T) {
+	for name, mutate := range map[string]func(*Config){
+		"retry base nanosecond": func(c *Config) { c.Runtime.RetryBase = time.Nanosecond },
+		"busy timeout zero":     func(c *Config) { c.Database.BusyTimeout = -time.Second },
+	} {
+		c := validConfig()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+	if c := validConfig(); c.Validate() != nil {
+		t.Fatalf("baseline rejected: %v", c.Validate())
+	}
+}
