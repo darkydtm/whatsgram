@@ -289,3 +289,10 @@ func (c *Coordinator) StepTimer(ctx context.Context) error {
 
 	return c.store.CompleteTimer(ctx, timer.ID, timer.LeaseToken, deliveries, now)
 }
+
+// warn records an operational failure that has no reply or delivery of its own.
+func (c *Coordinator) warn(msg string, args ...any) {
+	if c.options.Logger != nil {
+		c.options.Logger.Warn(msg, args...)
+	}
+}

@@ -269,6 +269,7 @@ func main() {
 		policy,
 		coordinator.WithLeaseDuration(deliveryLease(cfg.Runtime.OperationTimeout)),
 		coordinator.WithTranscoder(pipeline.WithWorkers(cfg.Media.Workers)),
+		coordinator.WithLogger(logger.With("component", "coordinator")),
 	)
 	if err != nil {
 		logger.Error("failed to initialize coordinator", "error", err)

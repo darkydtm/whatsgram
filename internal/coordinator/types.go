@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/darkydtm/whatsgram/internal/domain"
@@ -53,6 +54,14 @@ type Options struct {
 	// means bytes are forwarded as-is, which is what happens when ffmpeg is
 	// unavailable: a voice note still arrives, just in the source codec.
 	Transcoder MediaTranscoder
+	// Logger records the failures that have no other channel. Nil discards them,
+	// which is what tests want.
+	Logger *slog.Logger
+}
+
+// WithLogger supplies the logger the coordinator writes operational warnings to.
+func WithLogger(l *slog.Logger) Option {
+	return func(o *Options) { o.Logger = l }
 }
 
 // MediaTranscoder is the subset of media.Pipeline the coordinator needs. Both

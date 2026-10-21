@@ -729,7 +729,11 @@ func (c *Coordinator) notifyPolicyReject(ctx context.Context, e domain.Event, in
 		TelegramTopic: domain.TopicRef{ChatID: c.cfg.Telegram.ChatID, ThreadID: threadID},
 		Content:       domain.TextContent{Text: "⚠️ " + text},
 	}); err != nil {
-		_ = err
+		// The refusal itself is already recorded by the inbox transition. Losing
+		// the notice silently would leave an operator with a bridge that looks
+		// healthy while every message from the configured chat is refused, which is
+		// exactly what a wrong allowlist or chat id looks like from outside.
+		c.warn("could not tell the sender their message was refused", "inbox", e.InboxID, "code", decision.Code, "error", err)
 	}
 }
 
