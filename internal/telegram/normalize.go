@@ -90,41 +90,27 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 			if message.ID > 0 && stamp > 0 {
 				e.Target = &domain.MessageRef{Platform: domain.Telegram, Chat: e.Chat, Author: e.Actor, ID: strconv.Itoa(message.ID)}
 				if message.Text != "" {
-					e.Kind = domain.MessageCreate
-					if field == "edited_message" {
-						e.Kind = domain.MessageEdit
-					}
-					content := domain.TextContent{Text: message.Text}
-					for _, entity := range message.Entities {
-						mention := ""
-						if entity.User != nil {
-							mention = strconv.FormatInt(entity.User.ID, 10)
-						}
-						content.Entities = append(content.Entities, domain.TextEntity{Kind: string(entity.Type), StartUTF16: entity.Offset, LengthUTF16: entity.Length, URL: entity.URL, Mention: mention})
-					}
-					if reply := message.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID > 0 && reply.ID > 0 && reply.Chat.ID == message.Chat.ID && reply.SenderChat == nil {
-						content.ReplyTo = &domain.MessageRef{Platform: domain.Telegram, Chat: e.Chat, Author: strconv.FormatInt(reply.From.ID, 10), ID: strconv.Itoa(reply.ID)}
-					}
+					content := textContent(e.Chat, message, message.Text, message.Entities)
+					e.Kind = messageCreateKind(field)
 					e.Text = &content
 				} else if len(message.Photo) > 0 {
-					e.Kind = domain.MessageCreate
-					if field == "edited_message" {
-						e.Kind = domain.MessageEdit
-					}
-					content := domain.TextContent{Text: message.Caption}
-					for _, entity := range message.CaptionEntities {
-						mention := ""
-						if entity.User != nil {
-							mention = strconv.FormatInt(entity.User.ID, 10)
-						}
-						content.Entities = append(content.Entities, domain.TextEntity{Kind: string(entity.Type), StartUTF16: entity.Offset, LengthUTF16: entity.Length, URL: entity.URL, Mention: mention})
-					}
-					if reply := message.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID > 0 && reply.ID > 0 && reply.Chat.ID == message.Chat.ID && reply.SenderChat == nil {
-						content.ReplyTo = &domain.MessageRef{Platform: domain.Telegram, Chat: e.Chat, Author: strconv.FormatInt(reply.From.ID, 10), ID: strconv.Itoa(reply.ID)}
-					}
+					content := textContent(e.Chat, message, message.Caption, message.CaptionEntities)
+					e.Kind = messageCreateKind(field)
 					e.Text = &content
 					meta.UpdateType = "photo"
 					meta.FileID = message.Photo[len(message.Photo)-1].FileID
+					e.Media = &domain.MediaRef{Kind: domain.MediaPhoto, MimeType: "image/jpeg", Bytes: int64(message.Photo[len(message.Photo)-1].FileSize), Width: message.Photo[len(message.Photo)-1].Width, Height: message.Photo[len(message.Photo)-1].Height}
+				} else if media := mediaBody(message); media != nil {
+					// Video, audio, voice, document, sticker and animation arrive as
+					// their own bodies. They used to fall through to
+					// "telegram.unsupported" and were quarantined, so nothing but text
+					// and photos ever reached WhatsApp.
+					content := textContent(e.Chat, message, message.Caption, message.CaptionEntities)
+					e.Kind = messageCreateKind(field)
+					e.Text = &content
+					e.Media = media
+					meta.UpdateType = string(media.Kind)
+					meta.FileID = telegramFileID(message)
 				}
 			}
 		}
@@ -151,6 +137,99 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 // prefix test also stripped the photo off every captioned image whose caption
 // began with a slash. Commands are recognised by a leading bot_command entity or
 // by a leading slash whose first token contains no second slash.
+// messageCreateKind reports the event kind a user message produces. An edited
+// message becomes an edit; anything else is a create.
+func messageCreateKind(field string) domain.EventKind {
+	if field == "edited_message" {
+		return domain.MessageEdit
+	}
+	return domain.MessageCreate
+}
+
+// textContent builds the text content for a message body: the text or caption it
+// carries plus the entities that annotate it, rebased on that same string.
+func textContent(chat string, message *models.Message, text string, entities []models.MessageEntity) domain.TextContent {
+	content := domain.TextContent{Text: text}
+	for _, entity := range entities {
+		mention := ""
+		if entity.User != nil {
+			mention = strconv.FormatInt(entity.User.ID, 10)
+		}
+		content.Entities = append(content.Entities, domain.TextEntity{Kind: string(entity.Type), StartUTF16: entity.Offset, LengthUTF16: entity.Length, URL: entity.URL, Mention: mention})
+	}
+	if reply := message.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID > 0 && reply.ID > 0 && reply.Chat.ID == message.Chat.ID && reply.SenderChat == nil {
+		content.ReplyTo = &domain.MessageRef{Platform: domain.Telegram, Chat: chat, Author: strconv.FormatInt(reply.From.ID, 10), ID: strconv.Itoa(reply.ID)}
+	}
+	return content
+}
+
+// mediaBody describes the media a message carries, if any. Telegram delivers each
+// kind as its own field, and a message carries at most one of them.
+func mediaBody(message *models.Message) *domain.MediaRef {
+	switch {
+	case message.Video != nil:
+		return &domain.MediaRef{Kind: domain.MediaVideo, MimeType: message.Video.MimeType, FileName: message.Video.FileName, Duration: seconds(message.Video.Duration), Width: message.Video.Width, Height: message.Video.Height, Bytes: message.Video.FileSize}
+	case message.Animation != nil:
+		return &domain.MediaRef{Kind: domain.MediaAnimation, MimeType: message.Animation.MimeType, FileName: message.Animation.FileName, Duration: seconds(message.Animation.Duration), Width: message.Animation.Width, Height: message.Animation.Height, Bytes: message.Animation.FileSize}
+	case message.VideoNote != nil:
+		return &domain.MediaRef{Kind: domain.MediaVideo, MimeType: "video/mp4", Duration: seconds(message.VideoNote.Duration), Width: message.VideoNote.Length, Height: message.VideoNote.Length, Bytes: int64(message.VideoNote.FileSize)}
+	case message.Voice != nil:
+		return &domain.MediaRef{Kind: domain.MediaVoice, MimeType: message.Voice.MimeType, Duration: seconds(message.Voice.Duration), Bytes: message.Voice.FileSize}
+	case message.Audio != nil:
+		return &domain.MediaRef{Kind: domain.MediaAudio, MimeType: message.Audio.MimeType, FileName: message.Audio.FileName, Duration: seconds(message.Audio.Duration), Bytes: message.Audio.FileSize}
+	case message.Sticker != nil:
+		return &domain.MediaRef{Kind: domain.MediaSticker, MimeType: stickerMime(message.Sticker), Width: message.Sticker.Width, Height: message.Sticker.Height, Bytes: int64(message.Sticker.FileSize)}
+	case message.Document != nil:
+		return &domain.MediaRef{Kind: domain.MediaDocument, MimeType: documentMime(message.Document.MimeType), FileName: message.Document.FileName, Bytes: message.Document.FileSize}
+	}
+	return nil
+}
+
+// telegramFileID returns the file handle used to download the message media.
+func telegramFileID(message *models.Message) string {
+	switch {
+	case message.Video != nil:
+		return message.Video.FileID
+	case message.Animation != nil:
+		return message.Animation.FileID
+	case message.VideoNote != nil:
+		return message.VideoNote.FileID
+	case message.Voice != nil:
+		return message.Voice.FileID
+	case message.Audio != nil:
+		return message.Audio.FileID
+	case message.Sticker != nil:
+		return message.Sticker.FileID
+	case message.Document != nil:
+		return message.Document.FileID
+	case len(message.Photo) > 0:
+		return message.Photo[len(message.Photo)-1].FileID
+	}
+	return ""
+}
+
+// stickerMime reports the sticker format. Telegram serves WebP for static
+// stickers and WebM for video ones, and the Bot API omits the mime type entirely.
+func stickerMime(sticker *models.Sticker) string {
+	if sticker.IsVideo {
+		return "video/webm"
+	}
+	return "image/webp"
+}
+
+// documentMime keeps a declared type and otherwise falls back to an opaque one,
+// which the adapters treat as a plain file.
+func documentMime(mime string) string {
+	if mime == "" {
+		return "application/octet-stream"
+	}
+	return mime
+}
+
+func seconds(d int) time.Duration {
+	return time.Duration(d) * time.Second
+}
+
 func commandLike(message *models.Message) bool {
 	for _, entities := range [][]models.MessageEntity{message.Entities, message.CaptionEntities} {
 		for _, entity := range entities {

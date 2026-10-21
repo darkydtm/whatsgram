@@ -514,7 +514,33 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 			content = c.resolveReplyTo(ctx, domain.WhatsApp, *delivery.Text)
 		}
 
-		isPhoto := strings.Contains(delivery.OperationKey, ":photo")
+		isPhoto := delivery.Media != nil && delivery.Media.Kind == domain.MediaPhoto
+		if media := delivery.Media; media != nil && media.Kind != domain.MediaPhoto && len(delivery.RawPayload) > 0 {
+			// Non-photo WhatsApp media goes out through SendMedia, which every
+			// adapter implements. Photo keeps its own path for captions.
+			var meta struct {
+				FileID string `json:"file_id"`
+			}
+			if json.Unmarshal(delivery.RawPayload, &meta) == nil && meta.FileID != "" {
+				fileBytes, err := c.tgPort.DownloadFile(ctx, meta.FileID)
+				if err == nil && len(fileBytes) > 0 {
+					sendID := delivery.WhatsAppSendID
+					if sendID == "" {
+						sendID = c.waPort.AllocateSendID()
+					}
+					c.recordBridgeSend(sendID)
+					out := *media
+					out.Caption = content.Text
+					return c.waPort.SendMedia(ctx, domain.SendMediaRequest{
+						OperationKey:   delivery.OperationKey,
+						WhatsAppChat:   delivery.EchoActor,
+						WhatsAppSendID: sendID,
+						Media:          out,
+						Data:           fileBytes,
+					})
+				}
+			}
+		}
 		if isPhoto && len(delivery.RawPayload) > 0 {
 			var meta struct {
 				FileID string `json:"file_id"`

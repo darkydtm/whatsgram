@@ -349,9 +349,6 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	if strings.Contains(string(e.Metadata), "caption") || strings.Contains(e.Key, "caption") {
 		opKey = fmt.Sprintf("%s:caption", opKey)
 	}
-	if strings.Contains(string(e.Metadata), "photo") {
-		opKey = fmt.Sprintf("%s:photo", opKey)
-	}
 
 	delivery := domain.Delivery{
 		OperationKey:    opKey,
@@ -361,6 +358,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 		TopicGeneration: chat.Generation,
 		ExpectedVersion: e.Version,
 		Text:            textContent,
+		Media:           e.Media,
 		WhatsAppSendID:  sendID,
 		EchoActor:       chat.WhatsAppJID,
 		RawPayload:      e.Metadata,
