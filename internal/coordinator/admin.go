@@ -97,25 +97,32 @@ func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand,
 		return a.coord.reply(ctx, in, "Failed to initiate QR pairing.")
 	}
 
-	select {
-	case notice, ok := <-qrChan:
-		if !ok {
-			return a.coord.reply(ctx, in, "QR pairing channel closed.")
-		}
-		caption := fmt.Sprintf("WhatsApp QR Pairing:\nScan this QR code with WhatsApp (Linked Devices)\nExpires at: %s", notice.ExpiresAt.UTC().Format(time.RFC3339))
-		png, err := qrcode.Encode(notice.Secret.Reveal(), qrcode.Medium, 512)
-		if err == nil {
-			if err := a.coord.replyPrivatePhoto(ctx, in, caption, "whatsapp-pairing-qr.png", png); err == nil {
-				return nil
+	// Do not block the single inbox handler waiting for a QR notice: while it
+	// waits, every inbound WhatsApp event queues and a wait longer than the lease
+	// lets the same item be reclaimed and processed twice. Answer at once and post
+	// the code when it arrives.
+	go func() {
+		select {
+		case notice, ok := <-qrChan:
+			if !ok {
+				_ = a.coord.reply(ctx, in, "QR pairing channel closed.")
+				return
 			}
+			caption := fmt.Sprintf("WhatsApp QR Pairing:\nScan this QR code with WhatsApp (Linked Devices)\nExpires at: %s", notice.ExpiresAt.UTC().Format(time.RFC3339))
+			png, err := qrcode.Encode(notice.Secret.Reveal(), qrcode.Medium, 512)
+			if err == nil {
+				if err := a.coord.replyPrivatePhoto(ctx, in, caption, "whatsapp-pairing-qr.png", png); err == nil {
+					return
+				}
+			}
+			msg := fmt.Sprintf("WhatsApp QR Pairing:\nSecret: %s\nExpires at: %s", notice.Secret.Reveal(), notice.ExpiresAt.UTC().Format(time.RFC3339))
+			_ = a.coord.replyPrivate(ctx, in, msg)
+		case <-ctx.Done():
+		case <-time.After(15 * time.Second):
+			_ = a.coord.reply(ctx, in, "Timed out waiting for QR code notice.")
 		}
-		msg := fmt.Sprintf("WhatsApp QR Pairing:\nSecret: %s\nExpires at: %s", notice.Secret.Reveal(), notice.ExpiresAt.UTC().Format(time.RFC3339))
-		return a.coord.replyPrivate(ctx, in, msg)
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(15 * time.Second):
-		return a.coord.reply(ctx, in, "Timed out waiting for QR code notice.")
-	}
+	}()
+	return a.coord.reply(ctx, in, "QR pairing started. The code will arrive in a direct message.")
 }
 
 func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
@@ -147,10 +154,14 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 		}
 
 		if synced > 0 {
+			// Rate-limit topic creation without sleeping inside the inbox handler:
+			// the handler is the only path that drains inbound WhatsApp events, so a
+			// sleep here stalls delivery. Check the deadline and move on; Telegram's
+			// own limiter enforces the spacing on the wire.
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(300 * time.Millisecond):
+			default:
 			}
 		}
 

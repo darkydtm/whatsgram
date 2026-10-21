@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -100,7 +99,11 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 	}
 
 	if len(completion.Result.Parts) == 0 && delivery.Kind == "message.create" {
-		completion.Result.Parts = c.buildFallbackParts(delivery)
+		// The adapter returned no parts, so nothing confirms the message reached
+		// the platform. Recording a fabricated part here marked undelivered
+		// messages as delivered and editable; treat it as uncertain instead, which
+		// is exactly the state the recovery commands exist to resolve.
+		return c.handleDeliveryError(ctx, delivery, domain.AdapterError{Class: domain.Uncertain, Code: "no_parts", MayHaveApplied: true}, true, now)
 	}
 
 	if err := c.store.CompleteDelivery(ctx, delivery.ID, delivery.LeaseToken, completion, now); err != nil {
@@ -732,36 +735,6 @@ func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.
 
 	content.ReplyTo = nil
 	return content
-}
-
-func (c *Coordinator) buildFallbackParts(delivery domain.Delivery) []domain.DeliveredPart {
-	remoteChat := delivery.EchoActor
-	remoteAuthor := delivery.EchoActor
-	remoteID := delivery.WhatsAppSendID
-	if remoteID == "" {
-		remoteID = strconv.FormatInt(delivery.ID, 10)
-	}
-
-	if delivery.Platform == domain.Telegram {
-		remoteChat = strconv.FormatInt(c.cfg.Telegram.ChatID, 10)
-		remoteAuthor = strconv.FormatInt(c.cfg.Telegram.ChatID, 10)
-	}
-
-	return []domain.DeliveredPart{
-		{
-			Ref: domain.MessageRef{
-				Platform: delivery.Platform,
-				Chat:     remoteChat,
-				Author:   remoteAuthor,
-				ID:       remoteID,
-			},
-			Index:           0,
-			Role:            domain.RolePrimary,
-			BridgeOwned:     true,
-			Capabilities:    domain.CanDelete | domain.CanRevoke | domain.CanEditText,
-			TopicGeneration: delivery.TopicGeneration,
-		},
-	}
 }
 
 func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery, sendErr error, sendStarted bool, now time.Time) error {

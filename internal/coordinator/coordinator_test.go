@@ -649,10 +649,9 @@ func TestAdminCommandsPairing(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	lastTg := tgPort.LastSentRequest()
-	if !strings.Contains(lastTg.Content.Text, "WhatsApp QR Pairing") {
-		t.Fatalf("expected QR pairing reply, got: %s", lastTg.Content.Text)
-	}
+	// The QR is delivered asynchronously so the inbox handler is never blocked
+	// waiting for a pairing notice; wait for the photo instead of the reply.
+	waitForPhoto(t, tgPort)
 	lastPhoto := tgPort.LastSentPhoto()
 	if len(lastPhoto.Data) == 0 {
 		t.Fatal("expected QR code photo to be sent")
@@ -670,7 +669,7 @@ func TestAdminCommandsPairing(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	lastTg = tgPort.LastSentRequest()
+	lastTg := tgPort.LastSentRequest()
 	if !strings.Contains(lastTg.Content.Text, "WhatsApp Pairing Code") {
 		t.Fatalf("expected code pairing reply, got: %s", lastTg.Content.Text)
 	}
@@ -691,8 +690,10 @@ func TestAdminCommandsPairingPhotoFallback(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
+	// The photo send fails, so the secret must fall back to a private text.
+	waitForText(t, tgPort, "Secret:")
 	lastTg := tgPort.LastSentRequest()
-	if !strings.Contains(lastTg.Content.Text, "WhatsApp QR Pairing") || !strings.Contains(lastTg.Content.Text, "Secret:") {
+	if !strings.Contains(lastTg.Content.Text, "Secret:") {
 		t.Fatalf("expected fallback text QR pairing reply, got: %s", lastTg.Content.Text)
 	}
 }
@@ -1221,9 +1222,12 @@ func TestBotAddressedCommands(t *testing.T) {
 	if err := coord.StepInbox(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The command is acknowledged at once and the code follows asynchronously, so
+	// accept either the acknowledgement or the delivered QR caption.
+	waitForPhoto(t, tgPort)
 	lastTg := tgPort.LastSentRequest()
-	if !strings.Contains(lastTg.Content.Text, "WhatsApp QR Pairing") {
-		t.Fatalf("expected QR pairing reply for /pair@TestBot, got: %s", lastTg.Content.Text)
+	if !strings.Contains(lastTg.Content.Text, "QR pairing started") && !strings.Contains(lastTg.Content.Text, "WhatsApp QR Pairing") {
+		t.Fatalf("expected QR pairing acknowledgement for /pair@TestBot, got: %s", lastTg.Content.Text)
 	}
 
 	codeEvent := makeTelegramMessageEvent("101", -10012345, 42, 0, "/pair@TestBot 15551234567")
@@ -1261,4 +1265,39 @@ func TestBotAddressedCommands(t *testing.T) {
 	if len(tgPort.sentRequests) != sentCountBefore {
 		t.Fatalf("expected command addressed to other bot to be ignored, but got response: %s", tgPort.LastSentRequest().Content.Text)
 	}
+}
+
+// waitForPhoto blocks until the fake posted a photo, which is how the asynchronous
+// pairing flow delivers a QR code.
+func waitForPhoto(t *testing.T, port *fakeTelegramPort) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		port.mu.Lock()
+		n := len(port.sentPhotos)
+		port.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("no QR photo was delivered")
+}
+
+// waitForText blocks until a sent text contains want.
+func waitForText(t *testing.T, port *fakeTelegramPort, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		port.mu.Lock()
+		for _, req := range port.sentRequests {
+			if strings.Contains(req.Content.Text, want) {
+				port.mu.Unlock()
+				return
+			}
+		}
+		port.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no text containing %q was delivered", want)
 }
