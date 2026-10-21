@@ -253,10 +253,8 @@ func (a *AdminExecutor) handlePin(ctx context.Context, cmd admin.ParsedCommand, 
 }
 
 func (a *AdminExecutor) handleUnpin(ctx context.Context, cmd admin.ParsedCommand, in admin.Input, e domain.Event) error {
-	isDriver := a.coord.policy.CanDriveAccount(in.UserID)
-	if !isDriver {
-		return a.coord.reply(ctx, in, "Permission denied: you cannot unpin messages.")
-	}
+	// Unpinning mutates a message the bridge posted, not the linked account, so it
+	// is an explicit operator command: any allowlisted user may issue it.
 	if cmd.TargetMessageID <= 0 {
 		return a.coord.reply(ctx, in, "Reply to the message you want to unpin.")
 	}
@@ -271,10 +269,6 @@ func (a *AdminExecutor) handleUnpin(ctx context.Context, cmd admin.ParsedCommand
 }
 
 func (a *AdminExecutor) handleTimer(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
-	isDriver := a.coord.policy.CanDriveAccount(in.UserID)
-	if !isDriver {
-		return a.coord.reply(ctx, in, "Permission denied: only account driver can set chat timers.")
-	}
 	chat, err := a.coord.store.ChatByTopic(ctx, in.ChatID, in.ThreadID)
 	if err != nil {
 		return a.coord.reply(ctx, in, "Topic is not bound to a WhatsApp chat.")
@@ -289,10 +283,6 @@ func (a *AdminExecutor) handleTimer(ctx context.Context, cmd admin.ParsedCommand
 }
 
 func (a *AdminExecutor) handleRename(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
-	isDriver := a.coord.policy.CanDriveAccount(in.UserID)
-	if !isDriver {
-		return a.coord.reply(ctx, in, "Permission denied: only account driver can rename chats.")
-	}
 	chat, err := a.coord.store.ChatByTopic(ctx, in.ChatID, in.ThreadID)
 	if err != nil {
 		return a.coord.reply(ctx, in, "Topic is not bound to a WhatsApp chat.")

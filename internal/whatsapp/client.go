@@ -443,6 +443,19 @@ func (c *Client) GetAvatar(ctx context.Context, jidStr string) ([]byte, error) {
 	return data, nil
 }
 
+// textCapabilities describes what the bridge can still do to a message it sent as
+// text. EditOwnText only rebuilds a text body, so a media part must not advertise
+// CanEditText or the coordinator would plan an edit the adapter cannot perform.
+func textCapabilities() uint64 {
+	return domain.CanEditText | domain.CanRevoke | domain.CanReact
+}
+
+// mediaCapabilities describes a photo or media part. WhatsApp has no caption-edit
+// call in this adapter, so a caption revision has to go out as a new message.
+func mediaCapabilities() uint64 {
+	return domain.CanRevoke | domain.CanReact
+}
+
 func buildText(chat types.JID, content domain.TextContent) (*waE2E.Message, error) {
 	if content.Validate() != nil || content.Text == "" {
 		return nil, adapterError(domain.Permanent, "invalid_target")
@@ -483,7 +496,7 @@ func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (
 		author = c.device.GetJID()
 	}
 	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
-	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanEditText | domain.CanRevoke | domain.CanReact}
+	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: textCapabilities()}
 	if part.Validate() != nil || resp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
 	}
@@ -560,7 +573,7 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 		author = c.device.GetJID()
 	}
 	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
-	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanEditText | domain.CanRevoke | domain.CanReact}
+	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: mediaCapabilities()}
 	if part.Validate() != nil || sendResp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
 	}
@@ -648,7 +661,7 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		author = c.device.GetJID()
 	}
 	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
-	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanEditText | domain.CanRevoke | domain.CanReact}
+	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: mediaCapabilities()}
 	if part.Validate() != nil || sendResp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
 	}
