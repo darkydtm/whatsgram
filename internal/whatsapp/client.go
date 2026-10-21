@@ -32,6 +32,11 @@ type Options struct {
 	ReconnectBase      time.Duration
 	ReconnectMax       time.Duration
 	MaxConnectAttempts int
+	// HistoryPolicy decides whether a history sync becomes bridge events. The
+	// WHATSAPP_HISTORY_POLICY setting was parsed and validated and then read
+	// nowhere, so a deployment that asked for "none" imported history anyway. An
+	// empty value keeps the previous behaviour, which tests rely on.
+	HistoryPolicy string
 }
 
 type networkClient interface {
@@ -90,6 +95,9 @@ func New(ctx context.Context, device *store.Device, options Options) (*Client, e
 	}
 	if options.MaxConnectAttempts == 0 {
 		options.MaxConnectAttempts = 5
+	}
+	if options.HistoryPolicy == "" {
+		options.HistoryPolicy = "recent"
 	}
 	if options.ReconnectBase < time.Millisecond || options.ReconnectMax < options.ReconnectBase || options.ReconnectMax > 5*time.Minute || options.MaxConnectAttempts < 1 || options.MaxConnectAttempts > 20 {
 		return nil, adapterError(domain.Permanent, "invalid_target")

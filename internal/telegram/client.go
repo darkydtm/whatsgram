@@ -318,7 +318,7 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 	if message == nil || message.ID <= 0 || message.Chat.ID != chatID || message.From == nil || message.From.ID != id || (params.MessageThreadID > 0 && message.MessageThreadID != params.MessageThreadID) {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
 	}
-	part := domain.DeliveredPart{Ref: domain.MessageRef{Platform: domain.Telegram, Chat: strconv.FormatInt(chatID, 10), Author: strconv.FormatInt(id, 10), ID: strconv.Itoa(message.ID)}, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption}
+	part := domain.DeliveredPart{Ref: domain.MessageRef{Platform: domain.Telegram, Chat: strconv.FormatInt(chatID, 10), Author: strconv.FormatInt(id, 10), ID: strconv.Itoa(message.ID)}, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption | domain.CanPin}
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
 }
 
@@ -431,10 +431,12 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		Ref:          domain.MessageRef{Platform: domain.Telegram, Chat: strconv.FormatInt(c.cfg.ChatID, 10), Author: strconv.FormatInt(id, 10), ID: strconv.Itoa(message.ID)},
 		Role:         domain.RolePrimary,
 		BridgeOwned:  true,
-		Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption,
+		Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption | domain.CanPin,
 	}
 	if request.Media.Kind == domain.MediaSticker {
-		part.Capabilities = domain.CanDelete | domain.CanReact
+		// A sticker takes no caption, so it cannot advertise caption editing. It can
+		// still be pinned and reacted to, which is what the flags now say.
+		part.Capabilities = domain.CanDelete | domain.CanReact | domain.CanPin
 	}
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
 }

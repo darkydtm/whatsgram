@@ -61,6 +61,12 @@ func (c *Client) NormalizeEvent(ctx context.Context, event any) ([]domain.Event,
 	case *events.Message:
 		return c.normalizeMessage(ctx, e)
 	case *events.HistorySync:
+		if c.options.HistoryPolicy != "recent" {
+			// The operator chose not to backfill. Dropping the sync here is the whole
+			// point of the setting: importing it would create topics and messages the
+			// policy explicitly excluded.
+			return nil, nil
+		}
 		return c.normalizeHistorySync(ctx, e)
 	case *events.GroupInfo:
 		return c.normalizeGroupInfo(ctx, e)

@@ -252,6 +252,9 @@ func main() {
 		ReconnectBase:      cfg.Runtime.RetryBase,
 		ReconnectMax:       cfg.Runtime.RetryMax,
 		MaxConnectAttempts: cfg.Runtime.MaxAttempts,
+		// "recent" opts into backfilling history; "none" means the sync is ignored
+		// instead of imported, which is what the documented default asks for.
+		HistoryPolicy: cfg.WhatsApp.HistoryPolicy,
 	}
 
 	waClient, err := whatsapp.New(ctx, deviceStore, waOpts)

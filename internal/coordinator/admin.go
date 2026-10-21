@@ -252,6 +252,11 @@ func (a *AdminExecutor) handlePin(ctx context.Context, cmd admin.ParsedCommand, 
 	if !a.coord.policy.CanMutateOriginal(in.UserID, originAuthorID, isDriver) {
 		return a.coord.reply(ctx, in, "Permission denied: you cannot pin this message.")
 	}
+	// The stored capability is what says the platform can pin this part. Reading it
+	// instead of assuming keeps a part that cannot be pinned from reporting success.
+	if parts[0].Capabilities&domain.CanPin == 0 {
+		return a.coord.reply(ctx, in, "This message cannot be pinned.")
+	}
 	if err := a.coord.tgPort.Pin(ctx, parts[0].Ref, true); err != nil {
 		return a.coord.reply(ctx, in, "Could not pin the message: "+describe(err))
 	}
@@ -267,6 +272,9 @@ func (a *AdminExecutor) handleUnpin(ctx context.Context, cmd admin.ParsedCommand
 	parts, err := a.coord.store.FindPartsByRemote(ctx, domain.Telegram, e.Chat, strconv.FormatInt(cmd.TargetMessageID, 10))
 	if err != nil || len(parts) == 0 {
 		return a.coord.reply(ctx, in, "Message not found or not tracked by bridge.")
+	}
+	if parts[0].Capabilities&domain.CanPin == 0 {
+		return a.coord.reply(ctx, in, "This message cannot be pinned.")
 	}
 	if err := a.coord.tgPort.Pin(ctx, parts[0].Ref, false); err != nil {
 		return a.coord.reply(ctx, in, "Could not unpin the message: "+describe(err))

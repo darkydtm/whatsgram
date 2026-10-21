@@ -91,6 +91,58 @@ func TestNormalizeHistoryEditRetainsEventIDBeforeParseRewrite(t *testing.T) {
 	}
 }
 
+// WHATSAPP_HISTORY_POLICY was parsed, validated and documented, and read by
+// nothing: a deployment that asked for "none" imported every history sync anyway,
+// creating topics and messages the operator had excluded.
+func TestHistoryPolicyControlsHistoryImport(t *testing.T) {
+	ctx := context.Background()
+	chat := types.NewJID("120001", types.GroupServer)
+	syncEvt := &events.HistorySync{
+		Data: &waHistorySync.HistorySync{
+			Conversations: []*waHistorySync.Conversation{{
+				ID: proto.String(chat.String()),
+				Messages: []*waHistorySync.HistorySyncMsg{{
+					Message: &waWeb.WebMessageInfo{
+						Key:              &waCommon.MessageKey{RemoteJID: proto.String(chat.String()), FromMe: proto.Bool(false), ID: proto.String("HIST-1"), Participant: proto.String("15550000003@s.whatsapp.net")},
+						Message:          &waE2E.Message{Conversation: proto.String("history text")},
+						MessageTimestamp: proto.Uint64(1000),
+					},
+					MsgOrderID: proto.Uint64(1),
+				}},
+			}},
+		},
+	}
+
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{
+		{"none", 0},
+		{"recent", 1},
+	} {
+		d := deviceFixture(t, true)
+		c, err := New(ctx, d, Options{HistoryPolicy: tc.policy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// normalizeHistorySync parses each stored message through the network client
+		// and skips everything when it is absent, so a client without one would report
+		// zero events for either policy and the test would prove nothing.
+		c.network = &fakeNetwork{Client: c.client, connected: true}
+		if _, err := c.network.ParseWebMessage(chat, syncEvt.Data.Conversations[0].Messages[0].Message); err != nil {
+			t.Fatalf("fixture does not parse: %v", err)
+		}
+
+		got, err := c.NormalizeEvent(ctx, syncEvt)
+		if err != nil {
+			t.Fatalf("policy %s: NormalizeEvent: %v", tc.policy, err)
+		}
+		if len(got) != tc.want {
+			t.Fatalf("policy %s imported %d events, want %d", tc.policy, len(got), tc.want)
+		}
+	}
+}
+
 func TestNormalizeHistorySyncChronologicalOrder(t *testing.T) {
 	c, err := New(context.Background(), deviceFixture(t, true), Options{})
 	if err != nil {
