@@ -37,6 +37,26 @@ func deliveryLease(operationTimeout time.Duration) time.Duration {
 	return operationTimeout + 10*time.Second
 }
 
+// telegramResumePoint reports the last moment the bridge can prove it was in contact
+// with Telegram. The poller only rewinds a cursor that looks stale, and it decides
+// that from this value, so handing it time.Now() unconditionally disabled the
+// safeguard: a database restored from a backup claims to have been polling a second
+// ago, and getUpdates with an offset past the bot's stream returns nothing forever.
+// Use the database file's mtime as the evidence of when this process last ran.
+func telegramResumePoint(ctx context.Context, st *store.Store, dbPath string, logger *slog.Logger) time.Time {
+	cursor, err := st.Cursor(ctx, "telegram")
+	if err != nil || cursor.NextOffset == 0 {
+		// No stored offset means nothing to rewind, so a fresh start is correct.
+		return time.Now()
+	}
+	info, statErr := os.Stat(dbPath)
+	if statErr != nil {
+		logger.Warn("cannot date the database, treating the telegram cursor as stale", "error", statErr)
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
 // startPairing drives the startup pairing flow selected by configuration. The
 // secret is a credential: it goes to the log redacted and to the driver operator
 // only through the /pair command, never to the shared group.
@@ -184,13 +204,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Resume the stored offset only while it can still be valid: the Bot API keeps
-	// updates for a day, so never claim contact more recently than the process has
-	// actually been running.
-	lastContact := time.Now()
-	if cursor, err := str.Cursor(ctx, "telegram"); err == nil && cursor.NextOffset > 0 {
-		lastContact = time.Now().Add(-time.Minute)
-	}
+	lastContact := telegramResumePoint(ctx, str, cfg.Database.Path, logger)
 
 	tgClient, err := telegram.New(cfg.Telegram, nil, logger.With("component", "telegram"))
 	if err != nil {

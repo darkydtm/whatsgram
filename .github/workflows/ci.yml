@@ -52,6 +52,20 @@ jobs:
       - name: Build static binary
         run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/whatsgram ./cmd/whatsgram
 
+      # Compiling the binary does not prove it starts. Run it against an empty
+      # configuration: a startup that panics or exits for the wrong reason is a
+      # broken image, and this is the only place that is visible before publish.
+      - name: Smoke-test the binary
+        run: |
+          set +e
+          dist/whatsgram 2>startup.log
+          code=$?
+          set -e
+          cat startup.log
+          # A missing configuration must be a clean, non-zero refusal.
+          test "$code" -ne 0
+          grep -q "failed to load configuration" startup.log
+
       - name: Upload compiled binary
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
