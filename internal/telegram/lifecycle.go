@@ -53,22 +53,44 @@ func (c *Client) mapped(ctx context.Context, ref domain.MessageRef, capability u
 	return chat, message, nil
 }
 
+// EditText edits the message text, or its caption when the stored part is a photo.
+// A photo part carries CanEditCaption rather than CanEditText: editMessageText on a
+// media message does not change the caption, it fails, so every caption edit used to
+// surface as a "message edited" notice next to the media.
 func (c *Client) EditText(ctx context.Context, ref domain.MessageRef, content domain.TextContent) error {
 	if content.Validate() != nil || utf8.RuneCountInString(content.Text) == 0 || utf8.RuneCountInString(content.Text) > 4096 {
 		return adapterError(domain.Permanent, "invalid_target")
 	}
-	chat, message, err := c.mapped(ctx, ref, domain.CanEditText)
+	capability := domain.CanEditText
+	c.mu.RLock()
+	registry := c.parts
+	c.mu.RUnlock()
+	if registry != nil {
+		if part, err := registry.Part(ctx, ref); err == nil && part.Capabilities&domain.CanEditText == 0 && part.Capabilities&domain.CanEditCaption != 0 {
+			capability = domain.CanEditCaption
+		}
+	}
+	chat, message, err := c.mapped(ctx, ref, capability)
 	if err != nil {
 		return err
+	}
+	if err := c.limiter.wait(ctx, false); err != nil {
+		return err
+	}
+	if capability == domain.CanEditCaption {
+		_, err = c.api.EditMessageCaption(ctx, &bot.EditMessageCaptionParams{
+			ChatID:    chat,
+			MessageID: message,
+			Caption:   content.Text,
+		})
+		c.limiter.recordError(err)
+		return classify(ctx, err, true)
 	}
 	params := &bot.EditMessageTextParams{
 		ChatID:    chat,
 		MessageID: message,
 		Text:      content.Text,
 		Entities:  toTelegramEntities(content.Entities),
-	}
-	if err := c.limiter.wait(ctx, false); err != nil {
-		return err
 	}
 	_, err = c.api.EditMessageText(ctx, params)
 	c.limiter.recordError(err)

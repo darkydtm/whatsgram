@@ -419,7 +419,7 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 				return domain.SendResult{}, editErr
 			}
 			var adapterErr domain.AdapterError
-			if errors.As(editErr, &adapterErr) && (adapterErr.Class == domain.Transient || adapterErr.Class == domain.RateLimited) {
+			if errors.As(editErr, &adapterErr) && (retryable(adapterErr)) {
 				return domain.SendResult{}, editErr
 			}
 		}
@@ -482,7 +482,7 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 				return domain.SendResult{}, lastErr
 			}
 			var adapterErr domain.AdapterError
-			if errors.As(lastErr, &adapterErr) && (adapterErr.Class == domain.Transient || adapterErr.Class == domain.RateLimited) {
+			if errors.As(lastErr, &adapterErr) && (retryable(adapterErr)) {
 				return domain.SendResult{}, lastErr
 			}
 		}
@@ -814,7 +814,7 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 	}
 
 	if !sendStarted {
-		if adapterErr.Class == domain.Transient || adapterErr.Class == domain.RateLimited {
+		if retryable(adapterErr) {
 			delay := adapterErr.RetryAfter
 			if delay <= 0 {
 				delay = c.cfg.Runtime.RetryBase
@@ -827,24 +827,24 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 			}
 			decision := domain.RecoveryDecision{
 				State:       "pending",
-				ErrorClass:  adapterErr.Class,
+				ErrorClass:  adapterErr.EffectiveClass(),
 				AvailableAt: now.Add(delay),
 			}
 			return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
 		}
 
 		state := "dead"
-		if adapterErr.Class == domain.Permission {
+		if adapterErr.EffectiveClass() == domain.Permission {
 			state = "blocked"
 		}
 		decision := domain.RecoveryDecision{
 			State:      state,
-			ErrorClass: adapterErr.Class,
+			ErrorClass: adapterErr.EffectiveClass(),
 		}
 		return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
 	}
 
-	if adapterErr.Class == domain.Transient || adapterErr.Class == domain.RateLimited || adapterErr.Class == domain.Uncertain || adapterErr.MayHaveApplied {
+	if retryable(adapterErr) || adapterErr.EffectiveClass() == domain.Uncertain || adapterErr.MayHaveApplied {
 		decision := domain.RecoveryDecision{
 			State:      "uncertain",
 			ErrorClass: domain.Uncertain,
@@ -852,7 +852,7 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 		return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
 	}
 
-	if adapterErr.Class == domain.Permission {
+	if adapterErr.EffectiveClass() == domain.Permission {
 		decision := domain.RecoveryDecision{
 			State:      "blocked",
 			ErrorClass: domain.Permission,
@@ -862,7 +862,19 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 
 	decision := domain.RecoveryDecision{
 		State:      "dead",
-		ErrorClass: adapterErr.Class,
+		ErrorClass: adapterErr.EffectiveClass(),
 	}
 	return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
+}
+
+// retryable reports whether an adapter failure is worth another attempt. It reads
+// EffectiveClass, not Class: a zero-value AdapterError has an empty Class and the
+// retry logic must treat it the same way Error() renders it, as permanent, instead
+// of silently falling through a comparison that never matched.
+func retryable(e domain.AdapterError) bool {
+	switch e.EffectiveClass() {
+	case domain.Transient, domain.RateLimited:
+		return true
+	}
+	return false
 }

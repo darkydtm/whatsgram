@@ -143,7 +143,7 @@ func (c *Client) RunPolling(ctx context.Context, admission BatchStore, options P
 				continue
 			}
 			var classified domain.AdapterError
-			if !errors.As(err, &classified) || (classified.Class != domain.Transient && classified.Class != domain.RateLimited) {
+			if !errors.As(err, &classified) || (classified.EffectiveClass() != domain.Transient && classified.EffectiveClass() != domain.RateLimited) {
 				return err
 			}
 			delay := retryDelay(attempt, classified.RetryAfter)

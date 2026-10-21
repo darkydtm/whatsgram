@@ -14,6 +14,7 @@ func (c *Config) applyEnv(lookup func(string) (string, bool)) error {
 	}{
 		{"TELEGRAM_TOKEN", &c.Telegram.Token},
 		{"TELEGRAM_CHAT_ID", &c.Telegram.ChatID},
+		{"TELEGRAM_OWNER_USER_ID", &c.Telegram.OwnerUserID},
 		{"TELEGRAM_ALLOWED_USER_IDS", &c.Telegram.AllowedUserIDs},
 		{"TELEGRAM_ENDPOINT", &c.Telegram.Endpoint},
 		{"TELEGRAM_LOCAL_API", &c.Telegram.LocalAPI},

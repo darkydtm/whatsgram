@@ -42,6 +42,7 @@ type Store interface {
 	DeliveryByOperation(ctx context.Context, operationKey string) (store.DeliveryState, error)
 	ConfirmDelivery(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error
 	RetryDelivery(ctx context.Context, id int64, now time.Time) error
+	StuckDeliveries(ctx context.Context, limit int) ([]store.DeliveryState, error)
 }
 
 type Options struct {

@@ -41,20 +41,34 @@ type Decision struct {
 
 type Policy struct {
 	chatID      int64
+	ownerID     int64
 	allowed     map[int64]struct{}
 	botUsername string
 }
 
 func NewPolicy(chatID int64, allowed []int64, botUsername string) (Policy, error) {
-	if chatID >= 0 || len(allowed) == 0 || !validBotUsername(botUsername) {
+	return NewPolicyWithOwner(chatID, 0, allowed, botUsername)
+}
+
+// NewPolicyWithOwner pins the driver identity explicitly. Zero falls back to the
+// smallest allowlisted ID, which is what older configs relied on.
+func NewPolicyWithOwner(chatID, ownerID int64, allowed []int64, botUsername string) (Policy, error) {
+	if chatID >= 0 || len(allowed) == 0 || !validBotUsername(botUsername) || ownerID < 0 {
 		return Policy{}, errors.New("invalid admin policy")
 	}
-	p := Policy{chatID: chatID, allowed: make(map[int64]struct{}), botUsername: botUsername}
+	p := Policy{chatID: chatID, ownerID: ownerID, allowed: make(map[int64]struct{}), botUsername: botUsername}
 	for _, id := range allowed {
 		if id <= 0 {
 			return Policy{}, errors.New("invalid admin policy")
 		}
 		p.allowed[id] = struct{}{}
+	}
+	// An owner outside the allowlist would hold pairing rights through no command
+	// path; refusing here is better than a driver that can never be addressed.
+	if ownerID != 0 {
+		if _, ok := p.allowed[ownerID]; !ok {
+			return Policy{}, errors.New("invalid admin policy")
+		}
 	}
 	return p, nil
 }
@@ -72,6 +86,12 @@ func validBotUsername(value string) bool {
 }
 
 func (p Policy) DriverID() int64 {
+	if p.ownerID != 0 {
+		if _, ok := p.allowed[p.ownerID]; ok {
+			return p.ownerID
+		}
+		return 0
+	}
 	var driver int64
 	for id := range p.allowed {
 		if driver == 0 || id < driver {

@@ -213,7 +213,7 @@ func main() {
 		botUsername = "WhatsgramBot"
 	}
 
-	policy, err := admin.NewPolicy(cfg.Telegram.ChatID, cfg.Telegram.AllowedUserIDs, botUsername)
+	policy, err := admin.NewPolicyWithOwner(cfg.Telegram.ChatID, cfg.Telegram.OwnerUserID, cfg.Telegram.AllowedUserIDs, botUsername)
 	if err != nil {
 		logger.Error("failed to initialize admin policy", "error", err)
 		os.Exit(1)

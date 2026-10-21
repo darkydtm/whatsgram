@@ -70,10 +70,20 @@ func (a *AdminExecutor) handleStatus(ctx context.Context, in admin.Input) error 
 	msg := fmt.Sprintf("WhatsGram Bridge Status:\n"+
 		"Version: %s\n"+
 		"Active chats: %d\n"+
-		"Pending deliveries: %d\n"+
-		"Health: operational",
+		"Pending deliveries: %d\n",
 		version, activeChats, pendingDeliveries)
-	return a.coord.reply(ctx, in, msg)
+
+	// Uncertain and blocked rows are terminal until an operator resolves them. A
+	// silent count of zero is not enough: report them, and name the commands that
+	// clear them, or the queue looks healthy while messages sit unclaimable.
+	if stuck, err := a.coord.store.StuckDeliveries(ctx, 5); err == nil && len(stuck) > 0 {
+		msg += fmt.Sprintf("Stuck deliveries: %d\n", len(stuck))
+		for _, st := range stuck {
+			msg += fmt.Sprintf("  %s %s (%s) op=%s\n", st.State, st.Delivery.Kind, st.Delivery.Platform, st.Delivery.OperationKey)
+		}
+		msg += "Resolve with /bind message <op> <id> or /retry <op> confirm\n"
+	}
+	return a.coord.reply(ctx, in, msg+"Health: operational")
 }
 
 func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {

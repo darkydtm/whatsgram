@@ -21,6 +21,20 @@ func (c Config) Validate() error {
 			return errors.New("invalid telegram.allowed_user_ids")
 		}
 	}
+	// The owner must be one of the operators, otherwise the bridge would grant
+	// pairing rights to an identity that cannot issue any command.
+	if c.Telegram.OwnerUserID != 0 {
+		ownerAllowed := false
+		for _, id := range c.Telegram.AllowedUserIDs {
+			if id == c.Telegram.OwnerUserID {
+				ownerAllowed = true
+				break
+			}
+		}
+		if !ownerAllowed {
+			return errors.New("invalid telegram.owner_user_id")
+		}
+	}
 	if !validEndpoint(c.Telegram.Endpoint) {
 		return errors.New("invalid telegram.endpoint")
 	}

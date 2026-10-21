@@ -244,3 +244,62 @@ func (s *Store) RetryDelivery(ctx context.Context, id int64, now time.Time) erro
 	}
 	return safe(tx.Commit())
 }
+
+// DeliveryCounts reports how many outbox rows sit in each state. Uncertain and
+// blocked rows are terminal until an operator acts on them, and until this existed
+// there was no way to see that a queue had any: the bridge looked healthy while
+// messages sat unclaimable.
+func (s *Store) DeliveryCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT state, COUNT(*) FROM bridge_outbox GROUP BY state")
+	if err != nil {
+		return nil, safe(err)
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return nil, safe(err)
+		}
+		counts[state] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, safe(err)
+	}
+	return counts, nil
+}
+
+// StuckDeliveries lists the rows an operator has to resolve: uncertain sends, which
+// need /bind message or /retry, and blocked sends, which failed on permissions.
+func (s *Store) StuckDeliveries(ctx context.Context, limit int) ([]DeliveryState, error) {
+	if limit <= 0 || limit > 100 {
+		return nil, ErrInvalid
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM bridge_outbox WHERE state IN ('uncertain','blocked') ORDER BY id LIMIT ?", limit)
+	if err != nil {
+		return nil, safe(err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, safe(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, safe(err)
+	}
+	out := make([]DeliveryState, 0, len(ids))
+	for _, id := range ids {
+		state, err := s.Delivery(ctx, id)
+		if err != nil {
+			continue
+		}
+		out = append(out, state)
+	}
+	return out, nil
+}
