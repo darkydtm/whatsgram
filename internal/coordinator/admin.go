@@ -181,8 +181,31 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 			}
 		}
 
-		_, err = a.coord.EnsureTopic(ctx, cand.WhatsAppJID, cand.Title)
-		if err != nil {
+		var ensureErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			_, ensureErr = a.coord.EnsureTopic(ctx, cand.WhatsAppJID, cand.Title)
+			if ensureErr == nil {
+				break
+			}
+			var ae domain.AdapterError
+			if errors.As(ensureErr, &ae) && (ae.Class == domain.RateLimited || ae.Class == domain.Transient) {
+				waitDur := ae.RetryAfter
+				if waitDur <= 0 {
+					waitDur = time.Second
+				}
+				if waitDur > 5*time.Second {
+					waitDur = 5 * time.Second
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(waitDur):
+					continue
+				}
+			}
+			break
+		}
+		if ensureErr != nil {
 			failed++
 			continue
 		}

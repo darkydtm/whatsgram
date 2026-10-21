@@ -104,6 +104,7 @@ func (c *Client) normalizeHistorySync(ctx context.Context, e *events.HistorySync
 		if err != nil {
 			continue
 		}
+		c.rememberChat(chatJID.ToNonAD().String(), conv.GetName())
 		messages := conv.GetMessages()
 		if len(messages) == 0 {
 			continue
@@ -196,6 +197,34 @@ func (c *Client) normalizeHistorySync(ctx context.Context, e *events.HistorySync
 			}
 			parsedMsg, err := c.network.ParseWebMessage(chatJID, hMsg.GetMessage())
 			if err != nil || parsedMsg == nil {
+				webMsg := hMsg.GetMessage()
+				if webMsg != nil && webMsg.GetKey() != nil {
+					senderJID := chatJID
+					if webMsg.GetKey().GetFromMe() {
+						senderJID = c.device.GetJID()
+					} else if webMsg.GetParticipant() != "" {
+						senderJID, _ = types.ParseJID(webMsg.GetParticipant())
+					} else if webMsg.GetKey().GetParticipant() != "" {
+						senderJID, _ = types.ParseJID(webMsg.GetKey().GetParticipant())
+					}
+					parsedMsg = &events.Message{
+						Info: types.MessageInfo{
+							MessageSource: types.MessageSource{
+								Chat:     chatJID,
+								Sender:   senderJID,
+								IsFromMe: webMsg.GetKey().GetFromMe(),
+								IsGroup:  chatJID.Server == types.GroupServer,
+							},
+							ID:        webMsg.GetKey().GetID(),
+							PushName:  webMsg.GetPushName(),
+							Timestamp: time.Unix(int64(webMsg.GetMessageTimestamp()), 0),
+						},
+						RawMessage:   webMsg.GetMessage(),
+						SourceWebMsg: webMsg,
+					}
+				}
+			}
+			if parsedMsg == nil {
 				continue
 			}
 			evs, err := c.normalizeMessage(ctx, parsedMsg)

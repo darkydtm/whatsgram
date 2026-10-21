@@ -21,16 +21,16 @@ func (c *Client) Run(ctx context.Context, sink domain.EventSink) error {
 		return adapterError(domain.Permanent, "invalid_target")
 	}
 	c.running = true
-	c.mu.Unlock()
+	c.sink = sink
 	signal := make(chan struct{}, 1)
-	id := c.client.AddEventHandlerWithSuccessStatus(func(event any) bool {
-		return c.handle(ctx, sink, event, signal)
-	})
+	c.signal = signal
+	c.mu.Unlock()
 	defer func() {
 		c.network.Disconnect()
-		c.client.RemoveEventHandler(id)
 		c.mu.Lock()
 		c.running = false
+		c.sink = nil
+		c.signal = nil
 		c.mu.Unlock()
 	}()
 	attempts := 0

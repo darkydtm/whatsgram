@@ -262,6 +262,7 @@ func main() {
 		logger.Error("failed to initialize whatsapp client", "error", err)
 		os.Exit(1)
 	}
+	waClient.BindSink(str.Accept)
 
 	coord, err := coordinator.New(
 		cfg,
