@@ -159,6 +159,15 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 				mediaRef = &domain.MediaRef{Kind: domain.MediaVoice, MimeType: "audio/ogg", FileName: converted.Filename, Bytes: int64(len(body))}
 			}
 			cleanup = converted.Cleanup
+		} else {
+			// The bytes still carry the audio, so the message is delivered, but a
+			// silent fallback made an uninstalled ffmpeg look like a working setup.
+			var conv *media.ConversionError
+			if errors.As(convErr, &conv) {
+				c.warn("voice conversion failed, sending the source container", "reason", conv.Reason, "transient", conv.Transient, "error", convErr)
+			} else {
+				c.warn("voice conversion failed, sending the source container", "error", convErr)
+			}
 		}
 	}
 	if cleanup != nil {

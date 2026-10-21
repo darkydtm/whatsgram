@@ -36,6 +36,20 @@ func TestConversionFailureIsReportedWithItsCause(t *testing.T) {
 		t.Fatalf("media ref lost: %+v", out)
 	}
 
+	// The voice path down to Telegram goes through its own fallback: WhatsApp PTT
+	// framing is not what Telegram accepts, so a failure there keeps the source
+	// container and used to say nothing about it.
+	delivery := domain.Delivery{
+		OperationKey: "wa:1:voice",
+		Platform:     domain.Telegram,
+		Media:        &domain.MediaRef{Kind: domain.MediaVoice, MimeType: "audio/ogg"},
+		RawPayload:   []byte("envelope"),
+	}
+	topic := domain.TopicRef{ChatID: coord.cfg.Telegram.ChatID, ThreadID: 91, Generation: 1}
+	if _, err, handled := coord.sendTelegramMedia(t.Context(), delivery, topic, &domain.TextContent{}); !handled {
+		t.Fatalf("voice delivery was not handled: %v", err)
+	}
+
 	logged := buf.String()
 	if !strings.Contains(logged, "No space left on device") {
 		t.Fatalf("the conversion cause never reached the log: %q", logged)
