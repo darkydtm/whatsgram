@@ -23,6 +23,7 @@ const (
 const (
 	MaxTelegramBotFileSize  = 50 * 1024 * 1024 // 50MB, Bot API upload cap
 	MaxTelegramDownloadSize = 20 * 1024 * 1024 // 20MB, Bot API getFile cap
+	MaxTelegramPhotoSize    = 10 * 1024 * 1024 // 10MB, documented multipart photo cap
 	MaxWhatsAppMediaSize    = 16 * 1024 * 1024 // 16MB, WhatsApp media message cap
 	MaxWhatsAppDocumentSize = 100 * 1024 * 1024
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/darkydtm/whatsgram/internal/config"
 	"github.com/darkydtm/whatsgram/internal/domain"
+	"github.com/darkydtm/whatsgram/internal/media"
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 )
@@ -275,7 +276,7 @@ func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (
 }
 
 func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest) (domain.SendResult, error) {
-	if !c.validTarget(request.TelegramTopic) || len(request.Data) == 0 || len(request.Data) > maxUploadBytes || utf16Length(request.Caption) > maxCaptionUnits {
+	if !c.validTarget(request.TelegramTopic) || len(request.Data) == 0 || len(request.Data) > maxPhotoBytes || utf16Length(request.Caption) > maxCaptionUnits {
 		return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 	}
 	id, err := c.ensureIdentity(ctx)
@@ -322,8 +323,12 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 }
 
 const (
-	// maxUploadBytes is the Bot API limit for any upload.
+	// maxUploadBytes is the Bot API limit for a general upload.
 	maxUploadBytes = 50 * 1024 * 1024
+	// maxPhotoBytes is the multipart photo limit. Telegram documents 10 MB for
+	// photos specifically and 50 MB for other files; sending a 20 MB JPEG as a photo
+	// is refused at the API, so the local gate has to be the photo limit.
+	maxPhotoBytes = media.MaxTelegramPhotoSize
 	// maxTextUnits is the text limit in UTF-16 units.
 	maxTextUnits = 4096
 	// maxDownloadBytes is the Bot API getFile cap: a bot cannot download a larger

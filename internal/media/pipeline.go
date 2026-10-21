@@ -286,7 +286,10 @@ func (p *Pipeline) ProcessVideo(ctx context.Context, src io.Reader, size int64, 
 
 // ProcessPhoto accepts JPEG/PNG images within bounds with guaranteed cleanup.
 func (p *Pipeline) ProcessPhoto(ctx context.Context, src io.Reader, filename, mimeType string, size int64) (*MediaFile, error) {
-	if size > MaxTelegramBotFileSize {
+	// sendPhoto has a lower ceiling than a general file upload: Telegram documents
+	// 10 MB for photos and 50 MB for everything else, and a larger image sent as a
+	// photo is refused at the API rather than downgraded.
+	if size > MaxTelegramPhotoSize {
 		return nil, ErrFileTooLarge
 	}
 
@@ -295,7 +298,7 @@ func (p *Pipeline) ProcessPhoto(ctx context.Context, src io.Reader, filename, mi
 		ext = ".png"
 	}
 
-	path, cleanup, err := p.WriteToTemp(src, MaxTelegramBotFileSize, "photo", ext)
+	path, cleanup, err := p.WriteToTemp(src, MaxTelegramPhotoSize, "photo", ext)
 	if err != nil {
 		return nil, err
 	}
