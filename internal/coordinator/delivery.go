@@ -1,10 +1,12 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -144,6 +146,23 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 			content.Text = fmt.Sprintf("[Media unavailable: %s]", mediaRef.Kind)
 		}
 		return domain.SendResult{}, nil, false
+	}
+	// WhatsApp voice notes are OGG Opus but not in the framing Telegram accepts,
+	// so convert before upload. A failed conversion must not drop the message: the
+	// original bytes still carry the audio, just in a container Telegram renders
+	// as a file.
+	var cleanup func() error
+	if mediaRef.Kind == domain.MediaVoice && c.options.Transcoder != nil {
+		if converted, convErr := c.options.Transcoder.ProcessVoiceWAToTG(ctx, bytes.NewReader(data), int64(len(data))); convErr == nil {
+			if body, readErr := os.ReadFile(converted.Path); readErr == nil && len(body) > 0 {
+				data = body
+				mediaRef = &domain.MediaRef{Kind: domain.MediaVoice, MimeType: "audio/ogg", FileName: converted.Filename, Bytes: int64(len(body))}
+			}
+			cleanup = converted.Cleanup
+		}
+	}
+	if cleanup != nil {
+		defer func() { _ = cleanup() }()
 	}
 	caption := content.Text
 	captionEntities := content.Entities
@@ -509,6 +528,49 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 	}
 }
 
+// transcodeForWhatsApp converts a Telegram media payload into the container
+// WhatsApp expects. ok=false means the conversion did not produce usable bytes and
+// the caller should send the original payload: a codec mismatch degrades the
+// message, it does not drop it.
+func (c *Coordinator) transcodeForWhatsApp(ctx context.Context, ref domain.MediaRef, data []byte) ([]byte, domain.MediaRef, bool) {
+	if c.options.Transcoder == nil {
+		return data, ref, false
+	}
+	var (
+		converted *media.MediaFile
+		err       error
+	)
+	switch ref.Kind {
+	case domain.MediaVoice, domain.MediaAudio:
+		converted, err = c.options.Transcoder.ProcessVoiceTGToWA(ctx, bytes.NewReader(data), int64(len(data)))
+	case domain.MediaVideo:
+		converted, err = c.options.Transcoder.ProcessVideo(ctx, bytes.NewReader(data), int64(len(data)), false)
+	case domain.MediaAnimation:
+		// A round video note is the only Telegram animation shape WhatsApp renders
+		// natively; the rest stay MP4 documents, which is what ProcessVideo emits.
+		converted, err = c.options.Transcoder.ProcessVideo(ctx, bytes.NewReader(data), int64(len(data)), true)
+	default:
+		return data, ref, false
+	}
+	if err != nil || converted == nil {
+		return data, ref, false
+	}
+	defer func() { _ = converted.Cleanup() }()
+	body, readErr := os.ReadFile(converted.Path)
+	if readErr != nil || len(body) == 0 {
+		return data, ref, false
+	}
+	out := ref
+	if converted.MimeType != "" {
+		out.MimeType = converted.MimeType
+	}
+	if converted.Kind == media.KindVoice {
+		out.Kind = domain.MediaVoice
+	}
+	out.Bytes = int64(len(body))
+	return body, out, true
+}
+
 func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery) (domain.SendResult, error) {
 	switch delivery.Kind {
 	case "message.create":
@@ -527,18 +589,23 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 			if json.Unmarshal(delivery.RawPayload, &meta) == nil && meta.FileID != "" {
 				fileBytes, err := c.tgPort.DownloadFile(ctx, meta.FileID)
 				if err == nil && len(fileBytes) > 0 {
+					fileBytes, mediaOut, ok := c.transcodeForWhatsApp(ctx, *media, fileBytes)
+					if !ok {
+						// The original bytes are still deliverable; only the format
+						// conversion failed, so send them as they are.
+						mediaOut = *media
+					}
 					sendID := delivery.WhatsAppSendID
 					if sendID == "" {
 						sendID = c.waPort.AllocateSendID()
 					}
 					c.recordBridgeSend(sendID)
-					out := *media
-					out.Caption = content.Text
+					mediaOut.Caption = content.Text
 					return c.waPort.SendMedia(ctx, domain.SendMediaRequest{
 						OperationKey:   delivery.OperationKey,
 						WhatsAppChat:   delivery.EchoActor,
 						WhatsAppSendID: sendID,
-						Media:          out,
+						Media:          mediaOut,
 						Data:           fileBytes,
 					})
 				}

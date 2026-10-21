@@ -48,6 +48,7 @@ type fakeTelegramPort struct {
 	reactions          []telegramReactionCall
 	reactionErr        error
 	editedMetaMessages []telegramMetaEditCall
+	downloadData       []byte
 }
 
 type telegramMetaEditCall struct {
@@ -201,6 +202,11 @@ func (f *fakeTelegramPort) SendPhoto(ctx context.Context, req domain.SendPhotoRe
 }
 
 func (f *fakeTelegramPort) DownloadFile(ctx context.Context, fileID string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.downloadData != nil {
+		return f.downloadData, nil
+	}
 	return []byte("fake-file-bytes"), nil
 }
 
@@ -241,6 +247,15 @@ func (f *fakeTelegramPort) LastSentPhoto() domain.SendPhotoRequest {
 type telegramPinCall struct {
 	Ref    domain.MessageRef
 	Pinned bool
+}
+
+func (f *fakeWhatsAppPort) LastSentMedia() domain.SendMediaRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sentMedia) == 0 {
+		return domain.SendMediaRequest{}
+	}
+	return f.sentMedia[len(f.sentMedia)-1]
 }
 
 type whatsAppEditCall struct {

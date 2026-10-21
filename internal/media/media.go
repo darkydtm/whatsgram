@@ -18,11 +18,13 @@ const (
 	KindDocument  MediaKind = "document"
 )
 
-// File size and character limits.
+// File size limits. The Bot API caps a bot upload at 50 MiB and a bot download at
+// 20 MiB, so a file this bridge can receive is bounded by the lower number.
 const (
-	MaxTelegramBotFileSize  = 50 * 1024 * 1024  // 50MB
-	MaxWhatsAppMediaSize    = 64 * 1024 * 1024  // 64MB
-	MaxWhatsAppDocumentSize = 100 * 1024 * 1024 // 100MB
+	MaxTelegramBotFileSize  = 50 * 1024 * 1024 // 50MB, Bot API upload cap
+	MaxTelegramDownloadSize = 20 * 1024 * 1024 // 20MB, Bot API getFile cap
+	MaxWhatsAppMediaSize    = 16 * 1024 * 1024 // 16MB, WhatsApp media message cap
+	MaxWhatsAppDocumentSize = 100 * 1024 * 1024
 
 	TelegramTextLimit    = 4096
 	TelegramCaptionLimit = 1024

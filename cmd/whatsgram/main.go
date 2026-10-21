@@ -175,10 +175,11 @@ func main() {
 	}
 	defer str.Close()
 
-	// The pipeline validates the temp directory and ffmpeg path at startup. Media
-	// is forwarded as-is today, so nothing converts yet; failing fast here still
-	// beats discovering an unwritable temp dir on the first media message.
-	if _, err := media.NewPipeline(cfg.Media.TempDir, media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout)); err != nil {
+	// The pipeline owns temp files and ffmpeg. A failure to create it is fatal:
+	// every later media conversion would fail the same way, and the coordinator
+	// would silently fall back to forwarding unconverted bytes.
+	pipeline, err := media.NewPipeline(cfg.Media.TempDir, media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout))
+	if err != nil {
 		logger.Error("failed to initialize media pipeline", "error", err)
 		os.Exit(1)
 	}
@@ -248,6 +249,7 @@ func main() {
 		waClient,
 		policy,
 		coordinator.WithLeaseDuration(deliveryLease(cfg.Runtime.OperationTimeout)),
+		coordinator.WithTranscoder(pipeline),
 	)
 	if err != nil {
 		logger.Error("failed to initialize coordinator", "error", err)

@@ -2,9 +2,11 @@ package coordinator
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/darkydtm/whatsgram/internal/domain"
+	"github.com/darkydtm/whatsgram/internal/media"
 	"github.com/darkydtm/whatsgram/internal/store"
 )
 
@@ -46,9 +48,30 @@ type Options struct {
 	LeaseDuration time.Duration
 	PollInterval  time.Duration
 	Version       string
+	// Transcoder converts media between the Telegram and WhatsApp formats. Nil
+	// means bytes are forwarded as-is, which is what happens when ffmpeg is
+	// unavailable: a voice note still arrives, just in the source codec.
+	Transcoder MediaTranscoder
+}
+
+// MediaTranscoder is the subset of media.Pipeline the coordinator needs. Both
+// directions are separate calls because the target containers differ: Telegram
+// wants OGG Opus voice, WhatsApp wants OGG Opus PTT with its own framing.
+type MediaTranscoder interface {
+	ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size int64) (*media.MediaFile, error)
+	ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size int64) (*media.MediaFile, error)
+	ProcessVideo(ctx context.Context, src io.Reader, size int64, isVideoNote bool) (*media.MediaFile, error)
 }
 
 type Option func(*Options)
+
+func WithTranscoder(t MediaTranscoder) Option {
+	return func(o *Options) {
+		if t != nil {
+			o.Transcoder = t
+		}
+	}
+}
 
 func WithLeaseDuration(d time.Duration) Option {
 	return func(o *Options) {
