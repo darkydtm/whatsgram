@@ -472,6 +472,7 @@ func (f *fakeWhatsAppPort) SendPhoto(ctx context.Context, req domain.SendPhotoRe
 type fakePairingPort struct {
 	mu       sync.Mutex
 	qrChan   chan domain.PairingNotice
+	qrCalls  int
 	codeResp domain.PairingNotice
 	codeErr  error
 	qrErr    error
@@ -480,6 +481,7 @@ type fakePairingPort struct {
 func (f *fakePairingPort) BeginQR(ctx context.Context) (<-chan domain.PairingNotice, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.qrCalls++
 	if f.qrErr != nil {
 		return nil, f.qrErr
 	}

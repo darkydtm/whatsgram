@@ -87,6 +87,12 @@ func (a *AdminExecutor) handleStatus(ctx context.Context, in admin.Input) error 
 }
 
 func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
+	// Pairing links a device to the WhatsApp account the bridge is logged into.
+	// Any operator who could run this could take the account over, so it is an
+	// account action and belongs to the driver, not to every operator.
+	if !a.coord.policy.CanDriveAccount(in.UserID) {
+		return a.coord.reply(ctx, in, "Permission denied: only the account driver can pair the WhatsApp device.")
+	}
 	if cmd.Mode == "code" {
 		phone := cmd.Argument.Reveal()
 		if phone == "" {
