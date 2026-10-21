@@ -166,6 +166,19 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 	} else {
 		out := *mediaRef
 		out.Caption = caption
+		if mediaRef.Kind == domain.MediaSticker {
+			// Telegram rejects a caption on a sticker: the API fails the whole send
+			// and the delivery would retry that failure forever. The sticker text
+			// becomes a follow-up message instead of being attached to it.
+			if overflow != "" {
+				caption += overflow
+				overflow = ""
+			}
+			if caption != "" {
+				overflow = caption
+			}
+			out.Caption = ""
+		}
 		res, err = c.tgPort.SendMedia(ctx, domain.SendMediaRequest{
 			OperationKey:  delivery.OperationKey,
 			TelegramTopic: topic,
