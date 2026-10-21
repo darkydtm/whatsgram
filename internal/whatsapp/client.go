@@ -503,41 +503,63 @@ func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: resp.Timestamp}, nil
 }
 
-func (c *Client) DownloadMedia(ctx context.Context, rawEnvelopeBytes []byte) ([]byte, error) {
+func (c *Client) DownloadMedia(ctx context.Context, rawEnvelopeBytes []byte) (domain.DownloadedMedia, error) {
 	if ctx == nil || len(rawEnvelopeBytes) == 0 {
-		return nil, adapterError(domain.Permanent, "invalid_target")
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
 	var env rawEnvelope
 	if err := json.Unmarshal(rawEnvelopeBytes, &env); err != nil {
-		return nil, adapterError(domain.Permanent, "invalid_target")
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
 	if len(env.Payload) == 0 {
-		return nil, adapterError(domain.Permanent, "invalid_target")
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
 	var raw waE2E.Message
 	if err := proto.Unmarshal(env.Payload, &raw); err != nil {
-		return nil, adapterError(domain.Permanent, "invalid_target")
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
 	body, _ := unwrapMessage(&raw)
 	if body == nil || c.network == nil {
-		return nil, adapterError(domain.Permanent, "invalid_target")
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
-	if img := body.GetImageMessage(); img != nil {
-		return c.network.Download(ctx, img)
+	// The sender's declared mime type and filename live on the message body. They are
+	// what the receiving platform needs to render the file as what it is; guessing an
+	// extension from a kind turned every document into "file.bin".
+	var (
+		meta    domain.DownloadedMedia
+		payload whatsmeow.DownloadableMessage
+	)
+	switch {
+	case body.GetImageMessage() != nil:
+		img := body.GetImageMessage()
+		meta.MimeType = img.GetMimetype()
+		payload = img
+	case body.GetVideoMessage() != nil:
+		video := body.GetVideoMessage()
+		meta.MimeType = video.GetMimetype()
+		payload = video
+	case body.GetAudioMessage() != nil:
+		audio := body.GetAudioMessage()
+		meta.MimeType = audio.GetMimetype()
+		payload = audio
+	case body.GetDocumentMessage() != nil:
+		doc := body.GetDocumentMessage()
+		meta.MimeType = doc.GetMimetype()
+		meta.FileName = doc.GetFileName()
+		payload = doc
+	case body.GetStickerMessage() != nil:
+		sticker := body.GetStickerMessage()
+		meta.MimeType = sticker.GetMimetype()
+		payload = sticker
+	default:
+		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
-	if video := body.GetVideoMessage(); video != nil {
-		return c.network.Download(ctx, video)
+	data, err := c.network.Download(ctx, payload)
+	if err != nil {
+		return domain.DownloadedMedia{}, err
 	}
-	if audio := body.GetAudioMessage(); audio != nil {
-		return c.network.Download(ctx, audio)
-	}
-	if doc := body.GetDocumentMessage(); doc != nil {
-		return c.network.Download(ctx, doc)
-	}
-	if sticker := body.GetStickerMessage(); sticker != nil {
-		return c.network.Download(ctx, sticker)
-	}
-	return nil, adapterError(domain.Permanent, "invalid_target")
+	meta.Data = data
+	return meta, nil
 }
 
 func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest) (domain.SendResult, error) {

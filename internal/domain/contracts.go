@@ -133,6 +133,14 @@ func (m MediaKind) Valid() bool {
 // MediaRef describes media attached to an event or a delivery. The bytes are
 // never carried here: RawPayload on the delivery holds the adapter envelope that
 // the target adapter knows how to download from.
+// DownloadedMedia is the payload of a media message plus what the sender declared
+// about it. MimeType and FileName may be empty when the platform did not carry them.
+type DownloadedMedia struct {
+	Data     []byte
+	MimeType string
+	FileName string
+}
+
 type MediaRef struct {
 	Kind     MediaKind
 	MimeType string
@@ -384,7 +392,10 @@ type WhatsAppPort interface {
 	GetGroupMeta(context.Context, string) (GroupMeta, error)
 	GetCommonGroups(context.Context, string) ([]GroupMeta, error)
 	GetAvatar(context.Context, string) ([]byte, error)
-	DownloadMedia(context.Context, []byte) ([]byte, error)
+	// DownloadMedia returns the bytes together with the metadata the platform
+	// carried. Returning bare bytes forced the caller to guess a mime type and a
+	// filename, so a document reached Telegram named "file.bin".
+	DownloadMedia(context.Context, []byte) (DownloadedMedia, error)
 }
 type PairingNotice struct {
 	Kind      string

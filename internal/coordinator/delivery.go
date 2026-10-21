@@ -140,12 +140,18 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 		}
 		return domain.SendResult{}, nil, false
 	}
-	data, err := c.waPort.DownloadMedia(ctx, delivery.RawPayload)
+	downloaded, err := c.waPort.DownloadMedia(ctx, delivery.RawPayload)
+	data := downloaded.Data
 	if err != nil || len(data) == 0 {
 		if strings.TrimSpace(content.Text) == "" {
 			content.Text = fmt.Sprintf("[Media unavailable: %s]", mediaRef.Kind)
 		}
 		return domain.SendResult{}, nil, false
+	}
+	// Carry what the sender declared: without it the upload is named after a guessed
+	// extension and every document arrives as "file.bin".
+	if mediaRef.MimeType == "" && downloaded.MimeType != "" {
+		mediaRef = &domain.MediaRef{Kind: mediaRef.Kind, MimeType: downloaded.MimeType, FileName: downloaded.FileName, Bytes: mediaRef.Bytes}
 	}
 	// WhatsApp voice notes are OGG Opus but not in the framing Telegram accepts,
 	// so convert before upload. A failed conversion must not drop the message: the

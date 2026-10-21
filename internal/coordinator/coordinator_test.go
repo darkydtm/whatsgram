@@ -239,6 +239,15 @@ func (f *fakeTelegramPort) Pin(ctx context.Context, ref domain.MessageRef, pinne
 	return nil
 }
 
+func (f *fakeTelegramPort) LastSentMedia() domain.SendMediaRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sentMedia) == 0 {
+		return domain.SendMediaRequest{}
+	}
+	return f.sentMedia[len(f.sentMedia)-1]
+}
+
 func (f *fakeTelegramPort) LastSentPhoto() domain.SendPhotoRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -297,6 +306,9 @@ type fakeWhatsAppPort struct {
 	commonGroups    map[string][]domain.GroupMeta
 	avatars         map[string][]byte
 	sentMedia       []domain.SendMediaRequest
+	// downloadResult is what DownloadMedia returns, so a test can declare a mime
+	// type and filename the way a real sender does.
+	downloadResult domain.DownloadedMedia
 }
 
 func (f *fakeWhatsAppPort) Run(ctx context.Context, sink domain.EventSink) error {
@@ -430,8 +442,17 @@ func (f *fakeWhatsAppPort) GetAvatar(ctx context.Context, jid string) ([]byte, e
 	return nil, nil
 }
 
-func (f *fakeWhatsAppPort) DownloadMedia(ctx context.Context, payload []byte) ([]byte, error) {
-	return []byte("fake-downloaded-media"), nil
+func (f *fakeWhatsAppPort) DownloadMedia(ctx context.Context, payload []byte) (domain.DownloadedMedia, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.downloadResult.Data) > 0 {
+		return f.downloadResult, nil
+	}
+	return domain.DownloadedMedia{
+		Data:     []byte("fake-downloaded-media"),
+		MimeType: "image/jpeg",
+		FileName: "photo.jpg",
+	}, nil
 }
 
 func (f *fakeWhatsAppPort) SendMedia(ctx context.Context, req domain.SendMediaRequest) (domain.SendResult, error) {
