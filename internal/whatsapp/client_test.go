@@ -198,6 +198,17 @@ func TestDiscoverChats(t *testing.T) {
 	if groupMeta.Name != "Test Group" || len(groupMeta.Participants) != 1 || groupMeta.Participants[0].Name != "Alice Smith" {
 		t.Fatalf("unexpected group meta: %+v", groupMeta)
 	}
+
+	// Test that chats from HistorySync / known chats are also discovered
+	nonContactJID := "15559998888@s.whatsapp.net"
+	c.rememberChat(nonContactJID, "Unknown Sender")
+	candidatesWithKnown, err := c.DiscoverChats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidatesWithKnown) != 3 {
+		t.Fatalf("expected 3 candidates including known chat, got %d", len(candidatesWithKnown))
+	}
 }
 
 func TestFormatContactPhoneAndTitleLIDHandling(t *testing.T) {

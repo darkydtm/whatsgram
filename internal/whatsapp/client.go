@@ -57,15 +57,18 @@ type networkClient interface {
 }
 
 type Client struct {
-	client   *whatsmeow.Client
-	network  networkClient
-	device   *store.Device
-	logger   *slog.Logger
-	http     *http.Client
-	mu       sync.Mutex
-	options  Options
-	running  bool
-	terminal string
+	client     *whatsmeow.Client
+	network    networkClient
+	device     *store.Device
+	logger     *slog.Logger
+	http       *http.Client
+	mu         sync.Mutex
+	options    Options
+	running    bool
+	terminal   string
+	sink       domain.EventSink
+	signal     chan struct{}
+	knownChats sync.Map
 }
 
 func New(ctx context.Context, device *store.Device, options Options) (*Client, error) {
@@ -102,7 +105,18 @@ func New(ctx context.Context, device *store.Device, options Options) (*Client, e
 	if options.ReconnectBase < time.Millisecond || options.ReconnectMax < options.ReconnectBase || options.ReconnectMax > 5*time.Minute || options.MaxConnectAttempts < 1 || options.MaxConnectAttempts > 20 {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
-	return &Client{client: cli, network: cli, device: device, logger: logger, options: options, http: &http.Client{Timeout: 20 * time.Second}}, nil
+	c := &Client{client: cli, network: cli, device: device, logger: logger, options: options, http: &http.Client{Timeout: 20 * time.Second}}
+	cli.AddEventHandlerWithSuccessStatus(func(event any) bool {
+		c.mu.Lock()
+		sink := c.sink
+		sig := c.signal
+		c.mu.Unlock()
+		if sink != nil {
+			return c.handle(privateContext(ctx), sink, event, sig)
+		}
+		return false
+	})
+	return c, nil
 }
 
 type libraryLog struct{}
@@ -152,6 +166,18 @@ func (c *Client) IsConnected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.network != nil && c.network.IsConnected() && c.network.IsLoggedIn() && !c.device.GetJID().IsEmpty() && !c.device.Deleted && c.terminal == ""
+}
+
+func (c *Client) BindSink(sink domain.EventSink) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sink = sink
+}
+
+func (c *Client) rememberChat(jid, name string) {
+	if jid != "" {
+		c.knownChats.Store(jid, name)
+	}
 }
 
 func ContactName(info types.ContactInfo) string {
@@ -283,6 +309,28 @@ func (c *Client) DiscoverChats(ctx context.Context) ([]domain.ChatCandidate, err
 			}
 		}
 	}
+
+	c.knownChats.Range(func(key, value any) bool {
+		jidStr, _ := key.(string)
+		name, _ := value.(string)
+		if jidStr != "" && !seen[jidStr] {
+			seen[jidStr] = true
+			source := "contact"
+			if strings.HasSuffix(jidStr, "@g.us") {
+				source = "group"
+			}
+			if name == "" {
+				name = jidStr
+			}
+			candidates = append(candidates, domain.ChatCandidate{
+				WhatsAppJID:    jidStr,
+				Title:          name,
+				Source:         source,
+				HistoryPartial: false,
+			})
+		}
+		return true
+	})
 
 	return candidates, nil
 }

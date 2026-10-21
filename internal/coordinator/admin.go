@@ -181,8 +181,26 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 			}
 		}
 
-		_, err = a.coord.EnsureTopic(ctx, cand.WhatsAppJID, cand.Title)
-		if err != nil {
+		var ensureErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			_, ensureErr = a.coord.EnsureTopic(ctx, cand.WhatsAppJID, cand.Title)
+			if ensureErr == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Retry without sleeping: this runs inside the single inbox handler,
+			// which is the only path that drains inbound WhatsApp events, so a wait
+			// here stalls every other delivery. The Telegram limiter already spaces
+			// the calls on the wire; what this loop adds is a second and third
+			// attempt for a chat that failed on a transient error.
+			var ae domain.AdapterError
+			if !errors.As(ensureErr, &ae) || ae.EffectiveClass() != domain.RateLimited && ae.EffectiveClass() != domain.Transient {
+				break
+			}
+		}
+		if ensureErr != nil {
 			failed++
 			continue
 		}

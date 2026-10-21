@@ -206,6 +206,10 @@ func TestNormalizeHistorySyncChronologicalOrder(t *testing.T) {
 			t.Errorf("at index %d: expected timestamp %d, got %d", i, expectedTimestamps[i]/1000, ev.OccurredAt.Unix())
 		}
 	}
+
+	if _, ok := c.knownChats.Load(chat.String()); !ok {
+		t.Fatalf("expected chat %s in knownChats", chat.String())
+	}
 }
 
 func TestNormalizeSystemEvents(t *testing.T) {

@@ -39,6 +39,7 @@ type fakeTelegramPort struct {
 	sentMedia          []domain.SendMediaRequest
 	pinned             []telegramPinCall
 	pinErr             error
+	createTopicErr     error
 	sendErr            error
 	sendPhotoErr       error
 	editedMessages     []telegramEditCall
@@ -70,6 +71,9 @@ func (f *fakeTelegramPort) Run(ctx context.Context, sink domain.EventSink) error
 func (f *fakeTelegramPort) CreateTopic(ctx context.Context, chatID int64, title string) (domain.TopicRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createTopicErr != nil {
+		return domain.TopicRef{}, f.createTopicErr
+	}
 	f.nextThreadID++
 	ref := domain.TopicRef{
 		ChatID:     chatID,

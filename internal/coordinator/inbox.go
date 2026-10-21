@@ -389,14 +389,19 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 }
 
 func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, token string, now time.Time) error {
+	retryDelay := c.cfg.Runtime.RetryBase
+	if retryDelay <= 0 {
+		retryDelay = 100 * time.Millisecond
+	}
+
 	chat, err := c.store.Chat(ctx, e.Chat)
 	if err != nil || chat.Topic == nil || chat.State != store.ChatActive {
 		if _, err := c.EnsureTopic(ctx, e.Chat, ""); err != nil {
-			return c.completeInbox(ctx, e, token, now)
+			return c.store.DeferInbox(ctx, e.InboxID, token, now.Add(retryDelay), now)
 		}
 		chat, err = c.store.Chat(ctx, e.Chat)
 		if err != nil || chat.Topic == nil || chat.State != store.ChatActive {
-			return c.completeInbox(ctx, e, token, now)
+			return c.store.DeferInbox(ctx, e.InboxID, token, now.Add(retryDelay), now)
 		}
 	}
 
@@ -408,11 +413,6 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 
 	if isFromMe && c.isBridgeDispatched(ctx, e, targetID) {
 		return c.completeInbox(ctx, e, token, now)
-	}
-
-	retryDelay := c.cfg.Runtime.RetryBase
-	if retryDelay <= 0 {
-		retryDelay = 100 * time.Millisecond
 	}
 
 	switch e.Kind {
