@@ -44,6 +44,8 @@ func (a *AdminExecutor) Execute(ctx context.Context, cmd admin.ParsedCommand, in
 		return a.handleTimer(ctx, cmd, in)
 	case "rename", "rename-wa":
 		return a.handleRename(ctx, cmd, in)
+	case "retry":
+		return a.handleRetry(ctx, cmd, in)
 	default:
 		return a.coord.reply(ctx, in, fmt.Sprintf("Command /%s is not supported", cmd.Name))
 	}
@@ -165,6 +167,9 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 }
 
 func (a *AdminExecutor) handleBind(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
+	if cmd.Mode == "message" {
+		return a.bindUncertainMessage(ctx, cmd, in)
+	}
 	jid := cmd.Argument.Reveal()
 	topicID := cmd.ThreadID
 	chatID := in.ChatID
@@ -346,22 +351,114 @@ func (a *AdminExecutor) handleDel(ctx context.Context, cmd admin.ParsedCommand, 
 		return a.coord.reply(ctx, in, "Cannot revoke: message is older than 60 hours.")
 	}
 
+	var failures []string
 	if waPart != nil {
 		sendID := a.coord.waPort.AllocateSendID()
 		a.coord.recordBridgeSend(sendID)
-		_ = a.coord.waPort.Revoke(ctx, waPart.Ref, sendID)
+		if err := a.coord.waPort.Revoke(ctx, waPart.Ref, sendID); err != nil {
+			failures = append(failures, "whatsapp revoke: "+describe(err))
+		}
 	}
 
-	_ = a.coord.tgPort.Delete(ctx, tgPart.Ref)
+	if err := a.coord.tgPort.Delete(ctx, tgPart.Ref); err != nil {
+		failures = append(failures, "telegram delete: "+describe(err))
+	}
 	if e.Target != nil {
-		_ = a.coord.tgPort.Delete(ctx, *e.Target)
+		if err := a.coord.tgPort.Delete(ctx, *e.Target); err != nil {
+			failures = append(failures, "telegram command delete: "+describe(err))
+		}
 	}
 
-	if msgState.ID > 0 {
-		_ = a.coord.store.TombstoneMessage(ctx, msgState.ID)
+	// Tombstoning after a failed revoke would tell the bridge the message is gone
+	// while it is still readable on WhatsApp.
+	if len(failures) == 0 && msgState.ID > 0 {
+		if err := a.coord.store.TombstoneMessage(ctx, msgState.ID); err != nil {
+			failures = append(failures, "tombstone: "+describe(err))
+		}
 	}
 
-	return nil
+	if len(failures) > 0 {
+		return a.coord.reply(ctx, in, "Delete incomplete: "+strings.Join(failures, "; ")+". The command will not be retried.")
+	}
+	return a.coord.reply(ctx, in, "🗑 Message deleted.")
+}
+
+// partAuthor recovers the bot's own author id from what the delivery already
+// knows about its target, falling back to the recorded part author.
+func partAuthor(d domain.Delivery) string {
+	if d.Text != nil && d.Text.ReplyTo != nil {
+		return d.Text.ReplyTo.Author
+	}
+	return ""
+}
+
+// bindUncertainMessage records that an uncertain Telegram send actually reached
+// the platform, using the native message id the operator saw in the client. This
+// is the documented recovery path for a create whose acknowledgement was lost.
+func (a *AdminExecutor) bindUncertainMessage(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
+	operationKey := cmd.OperationID.Reveal()
+	if operationKey == "" || cmd.TargetMessageID <= 0 {
+		return a.coord.reply(ctx, in, "Invalid /bind parameters.")
+	}
+	if !a.coord.policy.CanDriveAccount(in.UserID) {
+		return a.coord.reply(ctx, in, "Permission denied: only the account driver can recover deliveries.")
+	}
+	state, err := a.coord.store.DeliveryByOperation(ctx, operationKey)
+	if err != nil {
+		return a.coord.reply(ctx, in, "No delivery with that operation id.")
+	}
+	if state.Delivery.Platform != domain.Telegram {
+		return a.coord.reply(ctx, in, "That operation is not a Telegram delivery.")
+	}
+	if state.State == "succeeded" {
+		return a.coord.reply(ctx, in, "That delivery is already recorded as delivered.")
+	}
+	if state.State != "uncertain" {
+		return a.coord.reply(ctx, in, fmt.Sprintf("Only an uncertain delivery can be bound; this one is %s.", state.State))
+	}
+	chatID := in.ChatID
+	if chatID == 0 {
+		chatID = a.coord.cfg.Telegram.ChatID
+	}
+	part := domain.DeliveredPart{
+		Ref: domain.MessageRef{
+			Platform: domain.Telegram,
+			Chat:     strconv.FormatInt(chatID, 10),
+			Author:   partAuthor(state.Delivery),
+			ID:       strconv.FormatInt(cmd.TargetMessageID, 10),
+		},
+		Role:         domain.RolePrimary,
+		BridgeOwned:  true,
+		Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditText,
+	}
+	if err := a.coord.store.ConfirmDelivery(ctx, state.Delivery.ID, []domain.DeliveredPart{part}, time.Now()); err != nil {
+		return a.coord.reply(ctx, in, "Could not record the recovery: "+describe(err))
+	}
+	return a.coord.reply(ctx, in, fmt.Sprintf("Bound operation %s to message %d.", operationKey, cmd.TargetMessageID))
+}
+
+// handleRetry re-queues a delivery that is stuck in a terminal-but-recoverable
+// state. The confirm word is preserved from the documented grammar, but the only
+// effect is putting the row back in the queue: nothing is resent from here.
+func (a *AdminExecutor) handleRetry(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
+	operationKey := cmd.OperationID.Reveal()
+	if operationKey == "" || !cmd.ConfirmDuplicateRisk {
+		return a.coord.reply(ctx, in, "Invalid /retry parameters.")
+	}
+	if !a.coord.policy.CanDriveAccount(in.UserID) {
+		return a.coord.reply(ctx, in, "Permission denied: only the account driver can retry deliveries.")
+	}
+	state, err := a.coord.store.DeliveryByOperation(ctx, operationKey)
+	if err != nil {
+		return a.coord.reply(ctx, in, "No delivery with that operation id.")
+	}
+	if err := a.coord.store.RetryDelivery(ctx, state.Delivery.ID, time.Now()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return a.coord.reply(ctx, in, fmt.Sprintf("Delivery is %s, not retryable.", state.State))
+		}
+		return a.coord.reply(ctx, in, "Could not retry the delivery: "+describe(err))
+	}
+	return a.coord.reply(ctx, in, fmt.Sprintf("Operation %s queued again. If it was already delivered, this will duplicate it.", operationKey))
 }
 
 func (c *Coordinator) reply(ctx context.Context, in admin.Input, text string) error {

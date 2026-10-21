@@ -187,3 +187,60 @@ func (s *Store) BeginSend(ctx context.Context, id int64, token string, now time.
 	}
 	return safe(tx.Commit())
 }
+
+// DeliveryByOperation finds a delivery by its operation key. Operators use it to
+// recover a row they can see in a log but cannot address by numeric id.
+func (s *Store) DeliveryByOperation(ctx context.Context, operationKey string) (DeliveryState, error) {
+	if operationKey == "" || len(operationKey) > 512 {
+		return DeliveryState{}, ErrInvalid
+	}
+	var id int64
+	if err := s.db.QueryRowContext(ctx, "SELECT id FROM bridge_outbox WHERE operation_key=?", operationKey).Scan(&id); err != nil {
+		if err == sql.ErrNoRows {
+			return DeliveryState{}, ErrNoWork
+		}
+		return DeliveryState{}, safe(err)
+	}
+	return s.Delivery(ctx, id)
+}
+
+// ConfirmDelivery records that a delivery already reached the platform even though
+// the bridge never saw the acknowledgement. This is the recovery path for an
+// uncertain send: the operator has verified the message exists, so the row is
+// completed with the delivered part instead of being retried and duplicated.
+func (s *Store) ConfirmDelivery(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error {
+	if id <= 0 || now.IsZero() || len(parts) == 0 || len(parts) > 1024 {
+		return ErrInvalid
+	}
+	return s.completeAfterConflict(ctx, id, parts, now)
+}
+
+// RetryDelivery puts a terminal row back into the queue. Only uncertain and
+// blocked rows are eligible: a dead row failed permanently, and reviving it would
+// resend a message the platform already rejected.
+func (s *Store) RetryDelivery(ctx context.Context, id int64, now time.Time) error {
+	if id <= 0 || now.IsZero() {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return safe(err)
+	}
+	defer tx.Rollback()
+	var state string
+	if err := tx.QueryRowContext(ctx, "SELECT state FROM bridge_outbox WHERE id=?", id).Scan(&state); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNoWork
+		}
+		return safe(err)
+	}
+	if state != "uncertain" && state != "blocked" {
+		// Trying to retry a pending or succeeded row is a conflict, not a no-op:
+		// the operator's mental model of the state is wrong.
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='pending',available_at_ms=?,lease_token=NULL,lease_until_ms=NULL,error_class=NULL WHERE id=?", fenceTime(now).UnixMilli(), id); err != nil {
+		return safe(err)
+	}
+	return safe(tx.Commit())
+}

@@ -182,3 +182,45 @@ func (s *Store) FailDelivery(ctx context.Context, id int64, token string, decisi
 	}
 	return safe(tx.Commit())
 }
+
+// completeAfterConflict completes a delivery that a human verified, bypassing the
+// state machine: the row is still in "uncertain", so the normal completion path
+// would reject it. Parts are inserted through the same validation.
+func (s *Store) completeAfterConflict(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return safe(err)
+	}
+	defer tx.Rollback()
+	var payload []byte
+	var state string
+	if err := tx.QueryRowContext(ctx, "SELECT payload,state FROM bridge_outbox WHERE id=?", id).Scan(&payload, &state); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNoWork
+		}
+		return safe(err)
+	}
+	if state == "succeeded" {
+		return nil
+	}
+	var d domain.Delivery
+	if err := json.Unmarshal(payload, &d); err != nil {
+		return ErrStorage
+	}
+	result, err := json.Marshal(domain.SendResult{Parts: parts, AcceptedAt: fenceTime(now)})
+	if err != nil {
+		return ErrInvalid
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='succeeded',lease_token=NULL,lease_until_ms=NULL,result=?,error_class=NULL WHERE id=?", result, id); err != nil {
+		return safe(err)
+	}
+	for _, p := range parts {
+		if p.Validate() != nil || p.Ref.Platform != d.Platform || !p.BridgeOwned {
+			return ErrInvalid
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO bridge_part(message_id,platform,remote_chat,remote_author,remote_id,part_index,role,is_bridge_owned,capabilities,topic_generation,deleted,retired) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", d.MessageID, p.Ref.Platform, p.Ref.Chat, p.Ref.Author, p.Ref.ID, p.Index, p.Role, p.BridgeOwned, p.Capabilities, d.TopicGeneration, p.Deleted, p.Retired); err != nil {
+			return safe(err)
+		}
+	}
+	return safe(tx.Commit())
+}

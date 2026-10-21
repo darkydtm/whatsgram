@@ -37,6 +37,9 @@ type Store interface {
 	GetChatTimer(ctx context.Context, waJID string) (time.Duration, error)
 	SetMetaMessageID(ctx context.Context, waJID string, msgID int, isPhoto bool) error
 	GetMetaMessageID(ctx context.Context, waJID string) (int, bool, error)
+	DeliveryByOperation(ctx context.Context, operationKey string) (store.DeliveryState, error)
+	ConfirmDelivery(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error
+	RetryDelivery(ctx context.Context, id int64, now time.Time) error
 }
 
 type Options struct {
