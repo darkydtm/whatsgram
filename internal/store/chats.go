@@ -74,6 +74,30 @@ func (s *Store) Chat(ctx context.Context, waJID string) (Chat, error) {
 	}
 	return c, nil
 }
+
+// ChatByID loads a chat row by its internal id, which is what a planned delivery
+// carries. Looking a chat up by its WhatsApp jid or by a topic thread does not work
+// for rows whose jid is not on the delivery, and both return ErrInvalid for the
+// zero values a chat-scoped delivery holds.
+func (s *Store) ChatByID(ctx context.Context, id int64) (Chat, error) {
+	if id <= 0 {
+		return Chat{}, ErrInvalid
+	}
+	var c Chat
+	var topic sql.NullInt64
+	err := s.db.QueryRowContext(ctx, "SELECT id,wa_jid,tg_chat_id,topic_id,topic_generation,state,title,discovered_by,history_partial FROM bridge_chat WHERE id=?", id).Scan(&c.ID, &c.WhatsAppJID, &c.TelegramChatID, &topic, &c.Generation, &c.State, &c.Title, &c.Source, &c.HistoryPartial)
+	if err == sql.ErrNoRows {
+		return Chat{}, ErrNoWork
+	}
+	if err != nil {
+		return Chat{}, safe(err)
+	}
+	if topic.Valid {
+		c.Topic = &domain.TopicRef{ChatID: c.TelegramChatID, ThreadID: topic.Int64, Generation: c.Generation}
+	}
+	return c, nil
+}
+
 func (s *Store) ChatByTopic(ctx context.Context, telegramChatID, threadID int64) (Chat, error) {
 	if telegramChatID == 0 || threadID <= 0 {
 		return Chat{}, ErrInvalid

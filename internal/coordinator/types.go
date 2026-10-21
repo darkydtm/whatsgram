@@ -24,6 +24,7 @@ type Store interface {
 	DiscoverChat(ctx context.Context, candidate domain.ChatCandidate, telegramChatID int64) error
 	BindTopic(ctx context.Context, waJID string, topic domain.TopicRef) error
 	Chat(ctx context.Context, waJID string) (store.Chat, error)
+	ChatByID(ctx context.Context, id int64) (store.Chat, error)
 	ChatByTopic(ctx context.Context, telegramChatID, threadID int64) (store.Chat, error)
 	QuarantineInbox(ctx context.Context, id int64, token string, now time.Time) error
 	DeferInbox(ctx context.Context, id int64, token string, availableAt, now time.Time) error

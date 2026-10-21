@@ -873,15 +873,28 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 			State:      "uncertain",
 			ErrorClass: domain.Uncertain,
 		}
-		return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
+		if err := c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now); err != nil {
+			return err
+		}
+		// A retryable failure keeps its own retry path and stays quiet, which is what
+		// a saturated platform looks like from here. An ambiguous or permanent one
+		// leaves a terminal row that blocks every later delivery of the same message,
+		// so the chat dies unless the operator is told.
+		if !retryable(adapterErr) {
+			c.notifyStuck(ctx, d, "uncertain", adapterErr)
+		}
+		return nil
 	}
-
 	if adapterErr.EffectiveClass() == domain.Permission {
 		decision := domain.RecoveryDecision{
 			State:      "blocked",
 			ErrorClass: domain.Permission,
 		}
-		return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
+		if err := c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now); err != nil {
+			return err
+		}
+		c.notifyStuck(ctx, d, "blocked", adapterErr)
+		return nil
 	}
 
 	decision := domain.RecoveryDecision{
@@ -889,6 +902,38 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 		ErrorClass: adapterErr.EffectiveClass(),
 	}
 	return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
+}
+
+// notifyStuck tells the chat that a delivery needs an operator. It is deliberately
+// best-effort: the row is already recorded, and failing to send the notice must not
+// turn a stuck message into a failed runner.
+func (c *Coordinator) notifyStuck(ctx context.Context, d domain.Delivery, state string, adapterErr domain.AdapterError) {
+	var chat store.Chat
+	var err error
+	if d.EchoActor != "" {
+		chat, err = c.store.Chat(ctx, d.EchoActor)
+	}
+	if err != nil || chat.Topic == nil {
+		// Chat-scoped rows and ids that are not a WhatsApp jid need the row by its
+		// internal id: ChatByTopic refuses a zero thread id.
+		chat, err = c.store.ChatByID(ctx, d.ChatID)
+	}
+	if err != nil || chat.Topic == nil {
+		return
+	}
+	reason := adapterErr.Code
+	if reason == "" {
+		reason = string(adapterErr.EffectiveClass())
+	}
+	text := fmt.Sprintf("⚠️ Delivery %s needs attention (%s, %s). Use /status to see it, then /retry %s confirm or /bind message %s <message-id>.",
+		d.OperationKey, state, reason, d.OperationKey, d.OperationKey)
+	if _, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
+		OperationKey:  fmt.Sprintf("stuck:%d", d.ID),
+		TelegramTopic: *chat.Topic,
+		Content:       domain.TextContent{Text: text},
+	}); err != nil {
+		c.warn("could not report a stuck delivery", "delivery", d.ID, "state", state, "error", err)
+	}
 }
 
 // retryable reports whether an adapter failure is worth another attempt. It reads

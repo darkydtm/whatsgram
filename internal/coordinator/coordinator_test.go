@@ -49,6 +49,10 @@ type fakeTelegramPort struct {
 	reactionErr        error
 	editedMetaMessages []telegramMetaEditCall
 	downloadData       []byte
+	// failOpPrefix makes sendErr apply only to requests whose operation key starts
+	// with this prefix, so a test can fail the delivery while the notice about it
+	// still goes through.
+	failOpPrefix string
 }
 
 type telegramMetaEditCall struct {
@@ -83,7 +87,7 @@ func (f *fakeTelegramPort) RenameTopic(ctx context.Context, topic domain.TopicRe
 func (f *fakeTelegramPort) SendText(ctx context.Context, req domain.SendTextRequest) (domain.SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.sendErr != nil {
+	if f.sendErr != nil && (f.failOpPrefix == "" || strings.HasPrefix(req.OperationKey, f.failOpPrefix)) {
 		return domain.SendResult{}, f.sendErr
 	}
 	f.nextMsgID++
@@ -1317,4 +1321,39 @@ func waitForText(t *testing.T, port *fakeTelegramPort, want string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("no text containing %q was delivered", want)
+}
+
+// sentTextCount reports how many text sends the fake has recorded so far.
+func (f *fakeTelegramPort) sentTextCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sentRequests)
+}
+
+// chatForDelivery discovers and binds a chat, because a failure can only be
+// reported into a topic that exists.
+func chatForDelivery(t *testing.T, s *store.Store) store.Chat {
+	t.Helper()
+	ctx := context.Background()
+	jid := "15550009999@s.whatsapp.net"
+	if err := s.DiscoverChat(ctx, domain.ChatCandidate{WhatsAppJID: jid, Title: "notify", Source: "test"}, -10012345); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if err := s.BindTopic(ctx, jid, domain.TopicRef{ChatID: -10012345, ThreadID: 911, Generation: 1}); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	// SetChatState takes the internal row id and the topic generation, not the
+	// telegram chat id.
+	row, err := s.Chat(ctx, jid)
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if err := s.SetChatState(ctx, row.ID, row.Generation, store.ChatActive); err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	chat, err := s.Chat(ctx, jid)
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	return chat
 }
