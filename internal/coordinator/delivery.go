@@ -337,6 +337,9 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 				}
 			}
 
+			// Entities are offsets into the original text. Reusing the full list on
+			// the first chunk pointed past its end, which Telegram rejects, so bound
+			// them to the chunk that actually carries them.
 			var allParts []domain.DeliveredPart
 			for i, chunk := range chunks {
 				req := domain.SendTextRequest{
@@ -348,7 +351,7 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 				}
 				if i == 0 {
 					req.Content.ReplyTo = content.ReplyTo
-					req.Content.Entities = content.Entities
+					req.Content.Entities = trimEntities(content.Entities, 0, media.UTF16Length(chunk))
 					req.Content.ForwardLabel = content.ForwardLabel
 					req.Content.MentionTargets = content.MentionTargets
 				}
