@@ -572,6 +572,11 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	if request.OperationKey == "" || !validID(request.WhatsAppSendID) || len(request.Data) == 0 || !request.Media.Kind.Valid() {
 		return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 	}
+	// The Bot API caps an upload at 50 MiB. A file that passed that gate must not
+	// then be rejected by WhatsApp as an opaque transport error: say it is too big.
+	if int64(len(request.Data)) > 50*1024*1024 {
+		return domain.SendResult{}, adapterError(domain.Permanent, "media_too_large")
+	}
 	chat, err := parseChat(request.WhatsAppChat)
 	if err != nil {
 		return domain.SendResult{}, err

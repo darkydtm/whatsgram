@@ -25,6 +25,21 @@ import (
 // startPairing drives the startup pairing flow selected by configuration. The
 // secret is a credential: it goes to the log redacted and to the driver operator
 // only through the /pair command, never to the shared group.
+// deliveryLease bounds how long a claimed delivery stays owned. It must outlast
+// the slowest adapter call, otherwise the recovery loop reclaims an in-flight send,
+// marks it uncertain, and the completion then fails its own lease fence. Both the
+// Telegram HTTP client and the WhatsApp adapter allow 35s per call.
+func deliveryLease(operationTimeout time.Duration) time.Duration {
+	const adapterTimeout = 35 * time.Second
+	if operationTimeout < adapterTimeout {
+		operationTimeout = adapterTimeout
+	}
+	return operationTimeout + 10*time.Second
+}
+
+// startPairing drives the startup pairing flow selected by configuration. The
+// secret is a credential: it goes to the log redacted and to the driver operator
+// only through the /pair command, never to the shared group.
 func startPairing(ctx context.Context, logger *slog.Logger, client *whatsapp.Client, cfg config.WhatsApp) {
 	switch strings.ToLower(strings.TrimSpace(cfg.PairingMode)) {
 	case "", "manual", "off":
@@ -148,7 +163,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	str, err := store.Open(ctx, cfg.Database.Path, cfg.Database.BusyTimeout)
+	str, err := store.OpenWithOptions(ctx, cfg.Database.Path, cfg.Database.BusyTimeout, store.Options{
+		MaxInboxCount:  cfg.Runtime.QueueCapacity,
+		MaxInboxBytes:  cfg.Media.MaxBytes * 4,
+		MaxOutboxCount: cfg.Runtime.QueueCapacity,
+		MaxOutboxBytes: cfg.Media.MaxBytes * 4,
+	})
 	if err != nil {
 		logger.Error("failed to open database store", "error", err)
 		os.Exit(1)
@@ -227,7 +247,7 @@ func main() {
 		waClient,
 		waClient,
 		policy,
-		coordinator.WithLeaseDuration(cfg.Runtime.OperationTimeout),
+		coordinator.WithLeaseDuration(deliveryLease(cfg.Runtime.OperationTimeout)),
 	)
 	if err != nil {
 		logger.Error("failed to initialize coordinator", "error", err)

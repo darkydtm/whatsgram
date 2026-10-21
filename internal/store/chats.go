@@ -51,7 +51,9 @@ func (s *Store) DiscoverChat(ctx context.Context, candidate domain.ChatCandidate
 	if err != nil && err != sql.ErrNoRows {
 		return safe(err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO bridge_chat(wa_jid,tg_chat_id,state,title,discovered_by,history_partial) VALUES (?,?,'discovered',?,?,?) ON CONFLICT(wa_jid) DO UPDATE SET title=excluded.title,history_partial=MAX(bridge_chat.history_partial,excluded.history_partial)`, candidate.WhatsAppJID, telegramChatID, candidate.Title, candidate.Source, candidate.HistoryPartial)
+	// A rediscovered chat that previously went missing or uncertain is reachable
+	// again; leaving the old state would keep its outbox rows unclaimable forever.
+	_, err = tx.ExecContext(ctx, `INSERT INTO bridge_chat(wa_jid,tg_chat_id,state,title,discovered_by,history_partial) VALUES (?,?,'discovered',?,?,?) ON CONFLICT(wa_jid) DO UPDATE SET title=excluded.title, history_partial=MAX(bridge_chat.history_partial,excluded.history_partial), state=CASE WHEN bridge_chat.state IN ('missing','uncertain') THEN 'discovered' ELSE bridge_chat.state END`, candidate.WhatsAppJID, telegramChatID, candidate.Title, candidate.Source, candidate.HistoryPartial)
 	if err != nil {
 		return safe(err)
 	}
