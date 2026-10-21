@@ -55,10 +55,12 @@ jobs:
       # Compiling the binary does not prove it starts. Run it against an empty
       # configuration: a startup that panics or exits for the wrong reason is a
       # broken image, and this is the only place that is visible before publish.
+      # Logs go to stdout (JSON handler), so capture both streams: reading only
+      # stderr left startup.log empty and failed the grep for the right reason.
       - name: Smoke-test the binary
         run: |
           set +e
-          dist/whatsgram 2>startup.log
+          dist/whatsgram >startup.log 2>&1
           code=$?
           set -e
           cat startup.log
