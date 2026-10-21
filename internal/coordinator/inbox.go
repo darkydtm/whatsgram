@@ -73,6 +73,9 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	}
 
 	if decision.Kind != admin.Bridge {
+		// A rejected message is still something the user typed. Completing it
+		// silently made a policy denial indistinguishable from a successful send.
+		c.notifyPolicyReject(ctx, e, in, decision)
 		return c.completeInbox(ctx, e, token, now)
 	}
 
@@ -335,6 +338,11 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	}
 	if textContent == nil {
 		textContent = &domain.TextContent{}
+	}
+	if textContent.Text == "" && textContent.ReplyTo == nil && e.Media == nil {
+		// Nothing to forward: an empty text would be rejected as a permanent
+		// failure by the adapter, stranding the outbox row forever.
+		return c.completeInbox(ctx, e, token, now)
 	}
 
 	if textContent.ReplyTo != nil && textContent.ReplyTo.Platform != domain.WhatsApp {
@@ -677,14 +685,49 @@ func (c *Coordinator) isBridgeDispatched(ctx context.Context, e domain.Event, ta
 // completing the inbox row in silence. It never fails the handler: a missing
 // notice must not stall the queue.
 func (c *Coordinator) notifyUnroutable(ctx context.Context, e domain.Event, threadID int64) {
-	if e.Source != domain.Telegram || threadID <= 0 || e.Kind != domain.MessageCreate && e.Kind != domain.MessageEdit {
+	if e.Source != domain.Telegram || e.Kind != domain.MessageCreate && e.Kind != domain.MessageEdit {
 		return
+	}
+	// A message in the forum's General topic carries no thread id, and that is
+	// exactly where an unbound message most often lands. Answering there means
+	// posting to the forum root, which is what thread 0 addresses.
+	if threadID < 0 {
+		threadID = 0
 	}
 	text := "⚠️ This topic is not linked to a WhatsApp chat, so nothing was forwarded. Use /bind in the meta topic first."
 	if _, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
 		OperationKey:  fmt.Sprintf("unroutable:%d", e.InboxID),
 		TelegramTopic: domain.TopicRef{ChatID: c.cfg.Telegram.ChatID, ThreadID: threadID},
 		Content:       domain.TextContent{Text: text},
+	}); err != nil {
+		_ = err
+	}
+}
+
+// notifyPolicyReject tells the sender why their message was not forwarded. It
+// only speaks for input the bridge actually received from a user, never for
+// updates it ignored on purpose (edits of foreign messages, bot chatter).
+func (c *Coordinator) notifyPolicyReject(ctx context.Context, e domain.Event, in admin.Input, decision admin.Decision) {
+	if e.Source != domain.Telegram || decision.Kind == admin.Ignore || in.UserID <= 0 {
+		return
+	}
+	if e.Kind != domain.MessageCreate && e.Kind != domain.MessageEdit {
+		return
+	}
+	threadID := in.ThreadID
+	text := decision.Reason
+	if text == "" {
+		text = "This message was not forwarded."
+	}
+	if decision.Code == "wrong-chat" {
+		// The message came from a chat the bridge does not manage: answering there
+		// would leak the meta-group policy into an unrelated chat.
+		return
+	}
+	if _, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
+		OperationKey:  fmt.Sprintf("reject:%d", e.InboxID),
+		TelegramTopic: domain.TopicRef{ChatID: c.cfg.Telegram.ChatID, ThreadID: threadID},
+		Content:       domain.TextContent{Text: "⚠️ " + text},
 	}); err != nil {
 		_ = err
 	}
