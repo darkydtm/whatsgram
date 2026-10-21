@@ -1,12 +1,11 @@
 package media
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -53,12 +52,15 @@ func (f *FFmpeg) run(ctx context.Context, args ...string) error {
 	}
 
 	cmd := exec.CommandContext(runCtx, f.Path, args...)
-	var stderr bytes.Buffer
+	// ffmpeg writes progress to stderr even on success, so only keep the tail: the
+	// cause of a failure is in the last lines, and an unbounded buffer on a long
+	// conversion would grow without limit.
+	var stderr tailBuffer
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("%w: ffmpeg process timed out", ErrConversionFailed)
+			return &ConversionError{Reason: "ffmpeg timed out after " + f.Timeout.String(), Err: ErrConversionFailed, Transient: true}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -66,12 +68,58 @@ func (f *FFmpeg) run(ctx context.Context, args ...string) error {
 		// A missing binary is a configuration fault, not a bad input: saying so
 		// saves the operator from hunting a corrupt file that is actually fine.
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("%w: %w", ErrConversionFailed, ErrFFmpegUnavailable)
+			return &ConversionError{Reason: "ffmpeg is not installed or not on PATH", Err: ErrFFmpegUnavailable}
 		}
-		return fmt.Errorf("%w: exit error", ErrConversionFailed)
+		detail := stderr.String()
+		if detail == "" {
+			detail = err.Error()
+		}
+		// A corrupt or unsupported input fails the same way every time; a full disk
+		// or a dead encoder does not, and dead-lettering those loses the message.
+		transient := strings.Contains(detail, "No space left on device") || strings.Contains(detail, "Resource temporarily unavailable")
+		return &ConversionError{Reason: detail, Err: ErrConversionFailed, Transient: transient}
 	}
 	return nil
 }
+
+// tailBuffer keeps the last few KiB written to it. ffmpeg reports the actual cause
+// on the final lines, and a conversion of a long recording would otherwise
+// accumulate the entire progress log in memory.
+type tailBuffer struct {
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 4096 {
+		t.buf = t.buf[len(t.buf)-4096:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	return strings.TrimSpace(string(t.buf))
+}
+
+// ConversionError carries why a conversion failed. Every failure used to collapse
+// into the same "exit error", which left the operator unable to tell a missing
+// binary from a corrupt file.
+type ConversionError struct {
+	Reason string
+	Err    error
+	// Transient marks a failure worth retrying: a timeout or a full disk will
+	// resolve, a codec that cannot handle the input will not.
+	Transient bool
+}
+
+func (e *ConversionError) Error() string {
+	if e.Reason == "" {
+		return e.Err.Error()
+	}
+	return e.Err.Error() + ": " + e.Reason
+}
+
+func (e *ConversionError) Unwrap() error { return e.Err }
 
 // ConvertAudioToTelegramVoice converts input audio into Telegram voice message format (OGG Opus).
 func (f *FFmpeg) ConvertAudioToTelegramVoice(ctx context.Context, src, dst string) error {

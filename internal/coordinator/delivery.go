@@ -557,6 +557,16 @@ func (c *Coordinator) transcodeForWhatsApp(ctx context.Context, ref domain.Media
 		return data, ref, false
 	}
 	if err != nil || converted == nil {
+		// Fall back to the original bytes, but say why. A silent fallback hid an
+		// uninstalled ffmpeg and a full disk behind the same outcome, and a
+		// conversion error reached the retry classifier as a plain error, which it
+		// treats as permanent: a timeout dead-lettered the message.
+		var conv *media.ConversionError
+		if errors.As(err, &conv) {
+			c.warn("media conversion failed, sending the source bytes", "kind", ref.Kind, "reason", conv.Reason, "transient", conv.Transient, "error", err)
+		} else if err != nil {
+			c.warn("media conversion failed, sending the source bytes", "kind", ref.Kind, "error", err)
+		}
 		return data, ref, false
 	}
 	defer func() { _ = converted.Cleanup() }()
