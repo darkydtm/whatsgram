@@ -659,9 +659,11 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 		}
 
 		// WhatsApp counts UTF-16 units, not runes, so an emoji-heavy message was
-		// measured at half its real size and reached the platform oversized.
-		if media.UTF16Length(content.Text) > media.WhatsAppTextLimit {
-			chunks := media.SplitText(content.Text, media.WhatsAppTextLimit)
+		// measured at half its real size and reached the platform oversized. The cap
+		// is local, because the real maximum is unresolved; it exists to bound a
+		// single send, not to mirror a documented number.
+		if media.UTF16Length(content.Text) > media.WhatsAppTextCap {
+			chunks := media.SplitText(content.Text, media.WhatsAppTextCap)
 			var allParts []domain.DeliveredPart
 			for i, chunk := range chunks {
 				sendID := c.waPort.AllocateSendID()

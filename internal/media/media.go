@@ -29,7 +29,11 @@ const (
 
 	TelegramTextLimit    = 4096
 	TelegramCaptionLimit = 1024
-	WhatsAppTextLimit    = 65536
+	// WhatsAppTextCap is a local ceiling, not a platform limit: the WhatsApp text
+	// maximum is not established (docs/SUPPORT_MATRIX.md records it as unresolved),
+	// so this value is chosen, not measured. It is named a cap to keep that visible.
+	// Splitting at a made-up "limit" would shred a message the platform accepts.
+	WhatsAppTextCap = 65536
 )
 
 // Common media errors.
