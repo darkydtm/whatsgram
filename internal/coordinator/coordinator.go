@@ -202,9 +202,14 @@ func (c *Coordinator) runLeaseRecoveryLoop(ctx context.Context) {
 	}
 }
 
-func (c *Coordinator) setChatTimer(ctx context.Context, jid string, d time.Duration) {
+func (c *Coordinator) setChatTimer(ctx context.Context, jid string, d time.Duration) error {
+	// Persist first: the in-memory value is what the delivery path reads, so
+	// caching a timer that failed to store would diverge from the database.
+	if err := c.store.SetChatTimer(ctx, jid, d); err != nil {
+		return err
+	}
 	c.chatTimers.Store(jid, d)
-	_ = c.store.SetChatTimer(ctx, jid, d)
+	return nil
 }
 
 func (c *Coordinator) getChatTimer(ctx context.Context, jid string) (time.Duration, bool) {

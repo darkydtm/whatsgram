@@ -431,6 +431,44 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
 }
 
+// Pin pins or unpins a message the bridge delivered. Telegram refuses to pin a
+// message the bot cannot see, so the error is surfaced rather than swallowed.
+func (c *Client) Pin(ctx context.Context, ref domain.MessageRef, pinned bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	chat, message, err := c.target(ref)
+	if err != nil {
+		return err
+	}
+	if chat != c.cfg.ChatID || message <= 0 {
+		return adapterError(domain.Permanent, "invalid_target")
+	}
+	if _, err := c.ensureIdentity(ctx); err != nil {
+		return err
+	}
+	if err := c.verifyRights(ctx); err != nil {
+		c.mu.Lock()
+		c.ready = false
+		c.mu.Unlock()
+		return err
+	}
+	if err := c.limiter.wait(ctx, false); err != nil {
+		return err
+	}
+	var callErr error
+	if pinned {
+		_, callErr = c.api.PinChatMessage(ctx, &bot.PinChatMessageParams{ChatID: chat, MessageID: message, DisableNotification: true})
+	} else {
+		_, callErr = c.api.UnpinChatMessage(ctx, &bot.UnpinChatMessageParams{ChatID: chat, MessageID: message})
+	}
+	c.limiter.recordError(callErr)
+	if callErr != nil {
+		return classify(ctx, callErr, true)
+	}
+	return nil
+}
+
 func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error) {
 	if ctx == nil || fileID == "" {
 		return nil, adapterError(domain.Permanent, "invalid_target")

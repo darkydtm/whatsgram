@@ -37,6 +37,8 @@ type fakeTelegramPort struct {
 	sentRequests       []domain.SendTextRequest
 	sentPhotos         []domain.SendPhotoRequest
 	sentMedia          []domain.SendMediaRequest
+	pinned             []telegramPinCall
+	pinErr             error
 	sendErr            error
 	sendPhotoErr       error
 	editedMessages     []telegramEditCall
@@ -217,6 +219,16 @@ func (f *fakeTelegramPort) EditMetaMessage(ctx context.Context, topic domain.Top
 	return nil
 }
 
+func (f *fakeTelegramPort) Pin(ctx context.Context, ref domain.MessageRef, pinned bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pinErr != nil {
+		return f.pinErr
+	}
+	f.pinned = append(f.pinned, telegramPinCall{Ref: ref, Pinned: pinned})
+	return nil
+}
+
 func (f *fakeTelegramPort) LastSentPhoto() domain.SendPhotoRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -224,6 +236,11 @@ func (f *fakeTelegramPort) LastSentPhoto() domain.SendPhotoRequest {
 		return domain.SendPhotoRequest{}
 	}
 	return f.sentPhotos[len(f.sentPhotos)-1]
+}
+
+type telegramPinCall struct {
+	Ref    domain.MessageRef
+	Pinned bool
 }
 
 type whatsAppEditCall struct {

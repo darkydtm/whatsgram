@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -219,6 +220,9 @@ func (a *AdminExecutor) handlePin(ctx context.Context, cmd admin.ParsedCommand, 
 	if !a.coord.policy.CanMutateOriginal(in.UserID, originAuthorID, isDriver) {
 		return a.coord.reply(ctx, in, "Permission denied: you cannot pin this message.")
 	}
+	if err := a.coord.tgPort.Pin(ctx, parts[0].Ref, true); err != nil {
+		return a.coord.reply(ctx, in, "Could not pin the message: "+describe(err))
+	}
 	return a.coord.reply(ctx, in, "📌 Message pinned.")
 }
 
@@ -226,6 +230,16 @@ func (a *AdminExecutor) handleUnpin(ctx context.Context, cmd admin.ParsedCommand
 	isDriver := a.coord.policy.CanDriveAccount(in.UserID)
 	if !isDriver {
 		return a.coord.reply(ctx, in, "Permission denied: you cannot unpin messages.")
+	}
+	if cmd.TargetMessageID <= 0 {
+		return a.coord.reply(ctx, in, "Reply to the message you want to unpin.")
+	}
+	parts, err := a.coord.store.FindPartsByRemote(ctx, domain.Telegram, e.Chat, strconv.FormatInt(cmd.TargetMessageID, 10))
+	if err != nil || len(parts) == 0 {
+		return a.coord.reply(ctx, in, "Message not found or not tracked by bridge.")
+	}
+	if err := a.coord.tgPort.Pin(ctx, parts[0].Ref, false); err != nil {
+		return a.coord.reply(ctx, in, "Could not unpin the message: "+describe(err))
 	}
 	return a.coord.reply(ctx, in, "📌 Message unpinned.")
 }
@@ -239,7 +253,9 @@ func (a *AdminExecutor) handleTimer(ctx context.Context, cmd admin.ParsedCommand
 	if err != nil {
 		return a.coord.reply(ctx, in, "Topic is not bound to a WhatsApp chat.")
 	}
-	a.coord.setChatTimer(ctx, chat.WhatsAppJID, cmd.Timer)
+	if err := a.coord.setChatTimer(ctx, chat.WhatsAppJID, cmd.Timer); err != nil {
+		return a.coord.reply(ctx, in, "Could not store the timer: "+describe(err))
+	}
 	if cmd.Timer > 0 {
 		return a.coord.reply(ctx, in, fmt.Sprintf("⏱ Ephemeral messages enabled: %s", cmd.Timer))
 	}
@@ -259,11 +275,32 @@ func (a *AdminExecutor) handleRename(ctx context.Context, cmd admin.ParsedComman
 	if newName == "" {
 		return a.coord.reply(ctx, in, "New name cannot be empty.")
 	}
-	_ = a.coord.store.SetChatTitle(ctx, chat.WhatsAppJID, newName)
+	if err := a.coord.store.SetChatTitle(ctx, chat.WhatsAppJID, newName); err != nil {
+		return a.coord.reply(ctx, in, "Could not rename the chat: "+describe(err))
+	}
 	if chat.Topic != nil {
-		_ = a.coord.tgPort.RenameTopic(ctx, *chat.Topic, newName)
+		if err := a.coord.tgPort.RenameTopic(ctx, *chat.Topic, newName); err != nil {
+			// The stored title changed but the topic still shows the old name;
+			// say so instead of claiming a clean rename.
+			return a.coord.reply(ctx, in, "Chat renamed in the bridge, but the topic rename failed: "+describe(err))
+		}
 	}
 	return a.coord.reply(ctx, in, fmt.Sprintf("✏️ Chat renamed to: %s", newName))
+}
+
+// describe renders an error for an operator reply without leaking internals.
+func describe(err error) string {
+	var adapterErr domain.AdapterError
+	if errors.As(err, &adapterErr) {
+		if adapterErr.Code != "" {
+			return adapterErr.Code
+		}
+		return string(adapterErr.Class)
+	}
+	if errors.Is(err, domain.ErrInvalid) {
+		return "invalid data"
+	}
+	return "storage error"
 }
 
 func (a *AdminExecutor) handleDel(ctx context.Context, cmd admin.ParsedCommand, in admin.Input, e domain.Event) error {

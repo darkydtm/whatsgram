@@ -426,7 +426,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 	case domain.ChatTimer:
 		if e.Text != nil && e.Text.Text != "" {
 			if dur, err := time.ParseDuration(e.Text.Text); err == nil {
-				c.setChatTimer(ctx, e.Chat, dur)
+				_ = c.setChatTimer(ctx, e.Chat, dur)
 			}
 		}
 		return c.store.CompleteInbox(ctx, e.InboxID, token, now)

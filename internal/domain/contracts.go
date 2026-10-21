@@ -364,6 +364,10 @@ type TelegramPort interface {
 	SetOwnReaction(context.Context, MessageRef, string) error
 	DownloadFile(context.Context, string) ([]byte, error)
 	EditMetaMessage(context.Context, TopicRef, int, bool, TextContent) error
+	// Pin and Unpin exist so the pin commands can report what actually happened.
+	// Answering "Message pinned" without a port method documented a capability
+	// the bridge never had.
+	Pin(context.Context, MessageRef, bool) error
 }
 type WhatsAppPort interface {
 	Run(context.Context, EventSink) error
