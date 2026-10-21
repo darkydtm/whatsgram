@@ -118,3 +118,35 @@ func TestConfirmDeliveryRecordsThePart(t *testing.T) {
 		t.Fatalf("confirmed parts = %d (%d returned), want 1", confirmed, len(parts))
 	}
 }
+
+// Rebinding a chat to a new topic generation must retire the rows planned for the
+// old thread. ClaimDelivery matches generations, so those rows were unclaimable
+// forever and still counted against the outbox quota.
+func TestRebindSupersedesRowsOfTheOldGeneration(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	chat := activeChat(t, s)
+	now := time.Now().Add(time.Second)
+
+	e := event("supersede")
+	e, token := leaseEvent(t, s, e, now)
+	if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, "op-old-generation")}, now); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	// A rebind is only legal for a chat whose topic is gone, which is the case
+	// this recovers from: the thread was deleted and a new one created.
+	if err := s.SetChatState(ctx, chat.ID, chat.Generation, ChatMissing); err != nil {
+		t.Fatalf("mark missing: %v", err)
+	}
+	if err := s.BindTopic(ctx, chat.WhatsAppJID, domain.TopicRef{ChatID: chat.TelegramChatID, ThreadID: 999, Generation: chat.Generation + 1}); err != nil {
+		t.Fatalf("rebind: %v", err)
+	}
+
+	state, err := s.DeliveryByOperation(ctx, "op-old-generation")
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if state.State != "superseded" {
+		t.Fatalf("state = %q, want superseded", state.State)
+	}
+}

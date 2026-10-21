@@ -307,8 +307,9 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 			limit = media.TelegramCaptionLimit
 		}
 
-		runes := []rune(content.Text)
-		if len(runes) > limit {
+		// Telegram counts UTF-16 code units. Measuring runes let an emoji-heavy
+		// message look half its real length and pass local validation.
+		if media.UTF16Length(content.Text) > limit {
 			var chunks []string
 			var roles []string
 
@@ -635,8 +636,9 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 			}
 		}
 
-		runes := []rune(content.Text)
-		if len(runes) > media.WhatsAppTextLimit {
+		// WhatsApp counts UTF-16 units, not runes, so an emoji-heavy message was
+		// measured at half its real size and reached the platform oversized.
+		if media.UTF16Length(content.Text) > media.WhatsAppTextLimit {
 			chunks := media.SplitText(content.Text, media.WhatsAppTextLimit)
 			var allParts []domain.DeliveredPart
 			for i, chunk := range chunks {

@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"time"
@@ -48,7 +49,11 @@ func (f *FFmpeg) run(ctx context.Context, args ...string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Return sanitized error without payload details.
+		// A missing binary is a configuration fault, not a bad input: saying so
+		// saves the operator from hunting a corrupt file that is actually fine.
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("%w: %w", ErrConversionFailed, ErrFFmpegUnavailable)
+		}
 		return fmt.Errorf("%w: exit error", ErrConversionFailed)
 	}
 	return nil

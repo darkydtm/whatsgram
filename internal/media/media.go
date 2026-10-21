@@ -36,6 +36,9 @@ var (
 	ErrFileTooLarge      = errors.New("file exceeds maximum allowed size")
 	ErrUnsupportedFormat = errors.New("unsupported media format")
 	ErrConversionFailed  = errors.New("media conversion failed")
+	// ErrFFmpegUnavailable marks a missing binary or codec, which is a deployment
+	// fault rather than a bad input file.
+	ErrFFmpegUnavailable = errors.New("ffmpeg unavailable")
 	ErrInvalidMedia      = errors.New("invalid media payload")
 )
 

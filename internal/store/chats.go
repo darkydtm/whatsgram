@@ -120,6 +120,15 @@ func (s *Store) BindTopic(ctx context.Context, waJID string, topic domain.TopicR
 	if err != nil {
 		return safe(err)
 	}
+	// Rows planned for the old topic generation address a thread that no longer
+	// exists. ClaimDelivery requires the generations to match, so leaving them
+	// pending meant they were never claimable again and occupied the outbox quota
+	// forever. Mark them superseded so the state is visible rather than silent.
+	if previous.Valid && generation > 0 {
+		if _, err := tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='superseded' WHERE chat_id=(SELECT id FROM bridge_chat WHERE wa_jid=?) AND topic_generation<>? AND state='pending'", waJID, topic.Generation); err != nil {
+			return safe(err)
+		}
+	}
 	return safe(tx.Commit())
 }
 func (s *Store) SetChatState(ctx context.Context, chatID, generation int64, state ChatState) error {
