@@ -63,10 +63,14 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
 	key := admissionKey(e)
 	var id int64
-	var previous string
-	err = tx.QueryRowContext(ctx, "SELECT id,digest FROM bridge_inbox WHERE platform=? AND dedupe_key=?", e.Source, key).Scan(&id, &previous)
+	var previous, previousState string
+	err = tx.QueryRowContext(ctx, "SELECT id,digest,state FROM bridge_inbox WHERE platform=? AND dedupe_key=?", e.Source, key).Scan(&id, &previous, &previousState)
 	if err == nil {
-		if previous != digest {
+		if previous != digest && previousState != "done" && previousState != "quarantined" {
+			// A live row with different bytes is a real identity collision. A
+			// terminal row has no work left to protect: the identity was already
+			// processed, so a replay serialized by a newer normalization is
+			// idempotent instead of a conflict the adapter can never acknowledge.
 			return domain.Admission{}, ErrConflict
 		}
 		return domain.Admission{InboxID: id}, nil

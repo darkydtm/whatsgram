@@ -122,6 +122,52 @@ func TestAdmissionDeduplicatesAndRejectsConflictingPayload(t *testing.T) {
 	}
 }
 
+func TestAdmissionReplayOfATerminalRowAcceptsRevisedBytes(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	e := event("revised")
+	a, err := s.Accept(ctx, e)
+	if err != nil || !a.Inserted {
+		t.Fatal(a, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE bridge_inbox SET state='done' WHERE id=?", a.InboxID); err != nil {
+		t.Fatal(err)
+	}
+	// A normalization revision rewrites how the same identity serializes, so a
+	// redelivery of an already processed message arrives with different bytes.
+	e.Raw = []byte("renormalized")
+	b, err := s.Accept(ctx, e)
+	if err != nil {
+		t.Fatalf("a processed identity must stay acceptable after normalizer changes: %v", err)
+	}
+	if b.Inserted || b.InboxID != a.InboxID {
+		t.Fatalf("replay must resolve to the existing row: %+v", b)
+	}
+}
+
+func TestAdmissionConflictsWhileTheRowIsStillLive(t *testing.T) {
+	// bridge_inbox only allows pending, leased, done and quarantined; the two
+	// non-terminal ones are what a redelivery can still collide with.
+	for _, state := range []string{"pending", "leased"} {
+		t.Run(state, func(t *testing.T) {
+			s := testStore(t)
+			ctx := context.Background()
+			e := event("live-" + state)
+			a, err := s.Accept(ctx, e)
+			if err != nil || !a.Inserted {
+				t.Fatal(a, err)
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE bridge_inbox SET state=? WHERE id=?", state, a.InboxID); err != nil {
+				t.Fatal(err)
+			}
+			e.Raw = []byte("renormalized")
+			if _, err := s.Accept(ctx, e); !errors.Is(err, ErrConflict) {
+				t.Fatalf("a live row with different bytes must remain a conflict, got %v", err)
+			}
+		})
+	}
+}
+
 func TestTelegramBatchCursorCommitsOrRollsBackTogether(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
