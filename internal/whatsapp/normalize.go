@@ -57,6 +57,20 @@ func (c *Client) canonical(ctx context.Context, jid types.JID) (types.JID, error
 	return jid, nil
 }
 
+// canonicalString resolves a wire address to the form the event key uses, so a
+// redelivery in the other addressing mode produces the same durable bytes. An
+// address that cannot be parsed or resolved keeps its own non-AD form.
+func (c *Client) canonicalString(ctx context.Context, addr string) string {
+	jid, err := types.ParseJID(addr)
+	if err != nil {
+		return addr
+	}
+	if canonical, err := c.canonical(ctx, jid); err == nil {
+		return canonical.String()
+	}
+	return jid.ToNonAD().String()
+}
+
 func (c *Client) NormalizeEvent(ctx context.Context, event any) ([]domain.Event, error) {
 	switch e := event.(type) {
 	case *events.Message:
@@ -149,9 +163,9 @@ func (c *Client) normalizeHistorySync(ctx context.Context, e *events.HistorySync
 				if stubText != "" {
 					ts := time.Unix(int64(hMsg.GetMessage().GetMessageTimestamp()), 0)
 					id := hMsg.GetMessage().GetKey().GetID()
-					sender := hMsg.GetMessage().GetKey().GetParticipant()
-					if sender == "" {
-						sender = chatJID.String()
+					sender := chatJID.String()
+					if participant := hMsg.GetMessage().GetKey().GetParticipant(); participant != "" {
+						sender = c.canonicalString(ctx, participant)
 					}
 					digest := sha256.Sum256([]byte(stubText))
 					rawEnv, _ := json.Marshal(rawEnvelope{
@@ -298,24 +312,27 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 	if err != nil {
 		return nil, err
 	}
-	privateRaw, err := json.Marshal(rawEnvelope{ID: id, Chat: info.Chat.String(), Sender: info.Sender.ToNonAD().String(), FromMe: info.IsFromMe, Timestamp: info.Timestamp.UnixMilli(), Payload: payload})
+	// The durable identity is the canonical one, not the address the stanza
+	// happened to arrive with: a redelivery in the other addressing mode must
+	// produce the same bytes or admission reports a conflict.
+	privateRaw, err := json.Marshal(rawEnvelope{ID: id, Chat: chat.String(), Sender: author.String(), FromMe: info.IsFromMe, Timestamp: info.Timestamp.UnixMilli(), Payload: payload})
 	if err != nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	digest := sha256.Sum256(payload)
 	// Device is diagnostic, not identity: the dedupe key is platform/chat/author/ID
-	// and a history entry can never carry the sending device. Keeping the
-	// device-qualified sender made the same message hash differently on the two
-	// delivery paths, which admission then reported as a conflict. Nothing reads
-	// this field for routing; attribution lives in Author and Actor.
-	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.String(), ID: id, Device: info.Sender.ToNonAD().String()}
+	// and a history entry can never carry the sending device. It therefore holds
+	// the canonical author, never the address the stanza arrived with - admission
+	// hashes the whole event, so a raw sender here made a redelivery in the other
+	// addressing mode a conflict. Nothing reads this field for routing.
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.String(), ID: id, Device: author.String()}
 	e := domain.Event{Key: chat.String() + "/" + author.String() + "/" + id, Source: domain.WhatsApp, Kind: domain.MessageCreate, Chat: chat.String(), Actor: author.String(), Target: &ref, OccurredAt: info.Timestamp, Raw: privateRaw, Version: domain.SourceVersion{Kind: "wa.message", Order: max(0, info.Timestamp.UnixMilli()), Tie: id, Digest: hex.EncodeToString(digest[:])}}
-	metadata := eventMetadata{Source: "message", RawChat: info.Chat.String(), RawAuthor: info.Sender.ToNonAD().String()}
+	metadata := eventMetadata{Source: "message", RawChat: chat.String(), RawAuthor: author.String()}
 	body, viewOnce := unwrapMessage(raw)
 	if viewOnce || message.IsViewOnce {
 		e.Kind = "unsupported"
 		metadata.Reason = "view-once"
-		e.Raw, _ = json.Marshal(rawEnvelope{ID: id, Chat: info.Chat.String(), Sender: info.Sender.String(), Timestamp: info.Timestamp.UnixMilli()})
+		e.Raw, _ = json.Marshal(rawEnvelope{ID: id, Chat: chat.String(), Sender: author.String(), Timestamp: info.Timestamp.UnixMilli()})
 	} else if body == nil {
 		e.Kind = "unsupported"
 		metadata.Reason = "wrapper-depth"
@@ -457,7 +474,7 @@ func (c *Client) targetFromKey(ctx context.Context, chat, actor types.JID, key *
 	if err != nil {
 		return nil, err
 	}
-	return &domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonical.String(), ID: key.GetID(), Device: sender.ToNonAD().String()}, nil
+	return &domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonical.String(), ID: key.GetID(), Device: canonical.String()}, nil
 }
 
 func (c *Client) normalizeGroupInfo(ctx context.Context, e *events.GroupInfo) ([]domain.Event, error) {
