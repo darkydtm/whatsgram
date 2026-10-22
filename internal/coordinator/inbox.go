@@ -560,6 +560,15 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 		return c.store.PlanEvent(ctx, e, token, []domain.Delivery{delivery}, now)
 
 	default:
+		// An unsupported event has no delivery the store will accept: it plans
+		// message.create, and admission requires the delivery kind to equal the
+		// event kind. Left leased the row expires, is re-claimed and rejected
+		// again on every poll, churning forever without ever reaching a terminal
+		// state. Retire it instead. A message that is merely unrenderable keeps
+		// its fallback notice below: only the unsupported kind is retired.
+		if e.Kind == domain.KindUnsupported {
+			return c.completeInbox(ctx, e, token, now)
+		}
 		if strings.Contains(string(e.Metadata), "system") {
 			_ = c.UpdateMetaCard(ctx, e.Chat)
 		}
