@@ -18,28 +18,29 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// rawEnvelope is the private payload the bridge stores for a message. It is part
+// of the event's durable identity, so it may only carry what both delivery paths
+// - live stanza and history sync - can produce. The alternate sender/recipient
+// address is not one of them: a live stanza carries the LID/PN pair and a history
+// entry does not, so including it made the same message hash differently
+// depending on how it arrived. whatsmeow persists that mapping itself.
 type rawEnvelope struct {
-	ID           string `json:"id"`
-	Chat         string `json:"chat"`
-	Sender       string `json:"sender"`
-	SenderAlt    string `json:"sender_alt,omitempty"`
-	RecipientAlt string `json:"recipient_alt,omitempty"`
-	FromMe       bool   `json:"from_me"`
-	Timestamp    int64  `json:"timestamp"`
-	Payload      []byte `json:"payload"`
+	ID        string `json:"id"`
+	Chat      string `json:"chat"`
+	Sender    string `json:"sender"`
+	FromMe    bool   `json:"from_me"`
+	Timestamp int64  `json:"timestamp"`
+	Payload   []byte `json:"payload"`
 }
 
 type eventMetadata struct {
-	Source       string `json:"source"`
-	Partial      bool   `json:"partial,omitempty"`
-	RawChat      string `json:"raw_chat,omitempty"`
-	RawAuthor    string `json:"raw_author,omitempty"`
-	SenderAlt    string `json:"sender_alt,omitempty"`
-	RecipientAlt string `json:"recipient_alt,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	Title        string `json:"title,omitempty"`
-	Timer        uint32 `json:"timer_seconds,omitempty"`
-	TargetID     string `json:"unresolved_target_id,omitempty"`
+	Source    string `json:"source"`
+	RawChat   string `json:"raw_chat,omitempty"`
+	RawAuthor string `json:"raw_author,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Timer     uint32 `json:"timer_seconds,omitempty"`
+	TargetID  string `json:"unresolved_target_id,omitempty"`
 }
 
 func (c *Client) canonical(ctx context.Context, jid types.JID) (types.JID, error) {
@@ -297,17 +298,19 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 	if err != nil {
 		return nil, err
 	}
-	privateRaw, err := json.Marshal(rawEnvelope{ID: id, Chat: info.Chat.String(), Sender: info.Sender.String(), SenderAlt: info.SenderAlt.String(), RecipientAlt: info.RecipientAlt.String(), FromMe: info.IsFromMe, Timestamp: info.Timestamp.UnixMilli(), Payload: payload})
+	privateRaw, err := json.Marshal(rawEnvelope{ID: id, Chat: info.Chat.String(), Sender: info.Sender.ToNonAD().String(), FromMe: info.IsFromMe, Timestamp: info.Timestamp.UnixMilli(), Payload: payload})
 	if err != nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	digest := sha256.Sum256(payload)
-	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.String(), ID: id, Device: info.Sender.String()}
+	// Device is diagnostic, not identity: the dedupe key is platform/chat/author/ID
+	// and a history entry can never carry the sending device. Keeping the
+	// device-qualified sender made the same message hash differently on the two
+	// delivery paths, which admission then reported as a conflict. Nothing reads
+	// this field for routing; attribution lives in Author and Actor.
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.String(), ID: id, Device: info.Sender.ToNonAD().String()}
 	e := domain.Event{Key: chat.String() + "/" + author.String() + "/" + id, Source: domain.WhatsApp, Kind: domain.MessageCreate, Chat: chat.String(), Actor: author.String(), Target: &ref, OccurredAt: info.Timestamp, Raw: privateRaw, Version: domain.SourceVersion{Kind: "wa.message", Order: max(0, info.Timestamp.UnixMilli()), Tie: id, Digest: hex.EncodeToString(digest[:])}}
-	metadata := eventMetadata{Source: "message", RawChat: info.Chat.String(), RawAuthor: info.Sender.String(), SenderAlt: info.SenderAlt.String(), RecipientAlt: info.RecipientAlt.String()}
-	if message.SourceWebMsg != nil {
-		metadata.Source, metadata.Partial = "history-message", true
-	}
+	metadata := eventMetadata{Source: "message", RawChat: info.Chat.String(), RawAuthor: info.Sender.ToNonAD().String()}
 	body, viewOnce := unwrapMessage(raw)
 	if viewOnce || message.IsViewOnce {
 		e.Kind = "unsupported"
@@ -454,7 +457,7 @@ func (c *Client) targetFromKey(ctx context.Context, chat, actor types.JID, key *
 	if err != nil {
 		return nil, err
 	}
-	return &domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonical.String(), ID: key.GetID(), Device: sender.String()}, nil
+	return &domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonical.String(), ID: key.GetID(), Device: sender.ToNonAD().String()}, nil
 }
 
 func (c *Client) normalizeGroupInfo(ctx context.Context, e *events.GroupInfo) ([]domain.Event, error) {

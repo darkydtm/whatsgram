@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/darkydtm/whatsgram/internal/domain"
+	"github.com/darkydtm/whatsgram/internal/store"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -129,11 +130,29 @@ func (c *Client) handle(ctx context.Context, sink domain.EventSink, event any, s
 	}
 	for _, e := range normalized {
 		if _, err := sink(ctx, e); err != nil {
-			c.diagnostic("admission_failed")
+			c.diagnostic(admissionCode(err))
 			return false
 		}
 	}
 	return true
+}
+
+// admissionCode keeps a store rejection distinguishable from a generic storage
+// failure in the operator log. Every branch returns a fixed string: the store
+// error is not formatted into the code, so no payload or stanza detail can leak.
+func admissionCode(err error) string {
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return "admission_conflict"
+	case errors.Is(err, store.ErrSaturated):
+		return "admission_saturated"
+	case errors.Is(err, store.ErrBusy):
+		return "admission_busy"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "admission_canceled"
+	default:
+		return "admission_failed"
+	}
 }
 
 func (c *Client) diagnostic(code string) {
