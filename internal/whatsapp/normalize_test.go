@@ -44,7 +44,7 @@ func TestNormalizeOwnerOtherDeviceAndCanonicalMappedIdentity(t *testing.T) {
 		if m.Info.IsFromMe {
 			want = d.GetJID().ToNonAD().String()
 		}
-		if e.Validate() != nil || e.Kind != domain.MessageCreate || e.Target.Author != want || e.Target.Device != sender.String() || e.Target.ID != "ORIGINAL" || e.Actor != want || e.Text.Text != "private 🐈" {
+		if e.Validate() != nil || e.Kind != domain.MessageCreate || e.Target.Author != want || e.Target.Device != sender.ToNonAD().String() || e.Target.ID != "ORIGINAL" || e.Actor != want || e.Text.Text != "private 🐈" {
 			t.Fatal("owner-other-device or verified alias lost")
 		}
 		var envelope rawEnvelope
