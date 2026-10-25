@@ -119,6 +119,11 @@ func (c *Client) normalizeHistorySync(ctx context.Context, e *events.HistorySync
 		if err != nil {
 			continue
 		}
+		switch chatJID.Server {
+		case types.DefaultUserServer, types.HiddenUserServer, types.GroupServer:
+		default:
+			continue
+		}
 		c.rememberChat(chatJID.ToNonAD().String(), conv.GetName())
 		messages := conv.GetMessages()
 		if len(messages) == 0 {
@@ -292,6 +297,11 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 	}
 	if !validID(id) || info.Chat.IsEmpty() || info.Sender.IsEmpty() {
 		return nil, adapterError(domain.Permanent, "invalid_target")
+	}
+	switch info.Chat.Server {
+	case types.DefaultUserServer, types.HiddenUserServer, types.GroupServer:
+	default:
+		return nil, nil
 	}
 	raw := message.RawMessage
 	if raw == nil {

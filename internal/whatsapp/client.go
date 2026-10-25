@@ -314,9 +314,13 @@ func (c *Client) DiscoverChats(ctx context.Context) ([]domain.ChatCandidate, err
 		jidStr, _ := key.(string)
 		name, _ := value.(string)
 		if jidStr != "" && !seen[jidStr] {
+			parsed, err := parseChat(jidStr)
+			if err != nil {
+				return true
+			}
 			seen[jidStr] = true
 			source := "contact"
-			if strings.HasSuffix(jidStr, "@g.us") {
+			if parsed.Server == types.GroupServer {
 				source = "group"
 			}
 			if name == "" {

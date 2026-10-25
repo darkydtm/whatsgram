@@ -270,3 +270,38 @@ func TestNormalizeSystemEvents(t *testing.T) {
 		t.Fatalf("expected call terminate event, got: %+v", termEvs)
 	}
 }
+
+func TestNormalizeIgnoresStatusBroadcastAndNewsletters(t *testing.T) {
+	c, err := New(context.Background(), deviceFixture(t, true), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw := &waE2E.Message{Conversation: proto.String("story update")}
+	sender := types.NewJID("15550000002", types.DefaultUserServer)
+
+	for _, chat := range []types.JID{
+		types.StatusBroadcastJID,
+		types.NewJID("1234567890", types.BroadcastServer),
+		types.NewJID("1234567890", types.NewsletterServer),
+	} {
+		msg := &events.Message{
+			Info: types.MessageInfo{
+				MessageSource: types.MessageSource{
+					Chat:   chat,
+					Sender: sender,
+				},
+				ID:        "BROADCAST-1",
+				Timestamp: time.Unix(1000, 0),
+			},
+			RawMessage: raw,
+		}
+		got, err := c.NormalizeEvent(context.Background(), msg)
+		if err != nil {
+			t.Fatalf("normalize broadcast chat %s failed: %v", chat, err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("broadcast chat %s must be ignored, got: %+v", chat, got)
+		}
+	}
+}

@@ -202,6 +202,8 @@ func TestDiscoverChats(t *testing.T) {
 	// Test that chats from HistorySync / known chats are also discovered
 	nonContactJID := "15559998888@s.whatsapp.net"
 	c.rememberChat(nonContactJID, "Unknown Sender")
+	c.rememberChat("status@broadcast", "Status Broadcast")
+	c.rememberChat("1234567890@newsletter", "Channel")
 	candidatesWithKnown, err := c.DiscoverChats(context.Background())
 	if err != nil {
 		t.Fatal(err)
