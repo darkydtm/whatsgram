@@ -12,7 +12,7 @@ import (
 )
 
 func (c *Coordinator) EnsureTopic(ctx context.Context, waJID string, titleHint string) (domain.TopicRef, error) {
-	if waJID == "" {
+	if waJID == "" || isIgnoredWhatsAppChat(waJID) {
 		return domain.TopicRef{}, domain.ErrInvalid
 	}
 

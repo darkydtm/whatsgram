@@ -162,6 +162,9 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 	failed := 0
 
 	for _, cand := range ordered {
+		if isIgnoredWhatsAppChat(cand.WhatsAppJID) {
+			continue
+		}
 		existingChat, err := a.coord.store.Chat(ctx, cand.WhatsAppJID)
 		if err == nil && existingChat.Topic != nil && existingChat.State == store.ChatActive {
 			existing++

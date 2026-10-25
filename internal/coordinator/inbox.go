@@ -388,10 +388,21 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	return c.store.PlanEvent(ctx, e, token, []domain.Delivery{delivery}, now)
 }
 
+func isIgnoredWhatsAppChat(chat string) bool {
+	if chat == "" {
+		return true
+	}
+	return chat == "status@broadcast" || strings.HasSuffix(chat, "@broadcast") || strings.HasSuffix(chat, "@newsletter")
+}
+
 func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, token string, now time.Time) error {
 	retryDelay := c.cfg.Runtime.RetryBase
 	if retryDelay <= 0 {
 		retryDelay = 100 * time.Millisecond
+	}
+
+	if isIgnoredWhatsAppChat(e.Chat) {
+		return c.completeInbox(ctx, e, token, now)
 	}
 
 	chat, err := c.store.Chat(ctx, e.Chat)
@@ -605,7 +616,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 					}
 				}
 				var authorURL string
-				if author != "" {
+				if author != "" && !isIgnoredWhatsAppChat(author) {
 					if authorTopic, err := c.EnsureTopic(ctx, author, authorName); err == nil {
 						authorURL = authorTopic.URL()
 					}
@@ -938,7 +949,7 @@ func (c *Coordinator) formatWhatsAppText(ctx context.Context, e domain.Event, is
 			}
 		}
 		var authorURL string
-		if author != "" {
+		if author != "" && !isIgnoredWhatsAppChat(author) {
 			if authorTopic, err := c.EnsureTopic(ctx, author, authorName); err == nil {
 				authorURL = authorTopic.URL()
 			}
