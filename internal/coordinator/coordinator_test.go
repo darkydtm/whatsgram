@@ -857,6 +857,32 @@ func TestForwardTelegramToWhatsApp(t *testing.T) {
 	}
 }
 
+func TestForwardedWhatsAppMessageShowsLabel(t *testing.T) {
+	coord, st, tgPort, _, _ := setupTestEnvironment(t)
+	ctx := context.Background()
+	jid := "15550003333@s.whatsapp.net"
+	if err := st.DiscoverChat(ctx, domain.ChatCandidate{WhatsAppJID: jid, Title: "Direct", Source: "test"}, -10012345); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.BindTopic(ctx, jid, domain.TopicRef{ChatID: -10012345, ThreadID: 21, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	message := makeWhatsAppMessageEvent("forwarded", jid, jid, false, "Hello")
+	message.Text.ForwardLabel = "Forwarded"
+	if _, err := st.Accept(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := tgPort.LastSentRequest().Content.Text; got != "↪️ Forwarded\nHello" {
+		t.Fatalf("text = %q", got)
+	}
+}
+
 func TestForwardWhatsAppToTelegramDirectAndGroup(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

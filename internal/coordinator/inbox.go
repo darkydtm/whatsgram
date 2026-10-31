@@ -616,6 +616,9 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 				formatted = appendHyperlink(formatted, authorName, authorURL)
 			}
 		}
+		if formatted.ForwardLabel != "" {
+			formatted = prependText(formatted, "↪️ "+formatted.ForwardLabel+"\n")
+		}
 		if formatted.ReplyTo != nil && formatted.ReplyTo.Platform != domain.Telegram {
 			resolved := c.resolveReplyTo(ctx, domain.Telegram, *formatted)
 			formatted = &resolved

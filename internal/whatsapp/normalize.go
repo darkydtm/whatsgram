@@ -275,6 +275,24 @@ func textContent(message *waE2E.Message) *domain.TextContent {
 	return nil
 }
 
+func forwardContext(message *waE2E.Message) *waE2E.ContextInfo {
+	switch {
+	case message.GetExtendedTextMessage() != nil:
+		return message.GetExtendedTextMessage().GetContextInfo()
+	case message.GetImageMessage() != nil:
+		return message.GetImageMessage().GetContextInfo()
+	case message.GetVideoMessage() != nil:
+		return message.GetVideoMessage().GetContextInfo()
+	case message.GetAudioMessage() != nil:
+		return message.GetAudioMessage().GetContextInfo()
+	case message.GetDocumentMessage() != nil:
+		return message.GetDocumentMessage().GetContextInfo()
+	case message.GetStickerMessage() != nil:
+		return message.GetStickerMessage().GetContextInfo()
+	}
+	return nil
+}
+
 func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) ([]domain.Event, error) {
 	if message == nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
@@ -423,6 +441,12 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 		if e.Text == nil {
 			e.Kind, metadata.Reason = "unsupported", "message-type"
 		}
+	}
+	if e.Kind == domain.MessageCreate && body != nil && forwardContext(body).GetIsForwarded() {
+		if e.Text == nil {
+			e.Text = &domain.TextContent{}
+		}
+		e.Text.ForwardLabel = "Forwarded"
 	}
 	e.Metadata, _ = json.Marshal(metadata)
 	if e.Validate() != nil {
