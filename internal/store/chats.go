@@ -51,8 +51,7 @@ func (s *Store) DiscoverChat(ctx context.Context, candidate domain.ChatCandidate
 	if err != nil && err != sql.ErrNoRows {
 		return safe(err)
 	}
-	// A rediscovered chat that previously went missing or uncertain is reachable
-	// again; leaving the old state would keep its outbox rows unclaimable forever.
+
 	_, err = tx.ExecContext(ctx, `INSERT INTO bridge_chat(wa_jid,tg_chat_id,state,title,discovered_by,history_partial) VALUES (?,?,'discovered',?,?,?) ON CONFLICT(wa_jid) DO UPDATE SET title=excluded.title, history_partial=MAX(bridge_chat.history_partial,excluded.history_partial), state=CASE WHEN bridge_chat.state IN ('missing','uncertain') THEN 'discovered' ELSE bridge_chat.state END`, candidate.WhatsAppJID, telegramChatID, candidate.Title, candidate.Source, candidate.HistoryPartial)
 	if err != nil {
 		return safe(err)
@@ -75,10 +74,6 @@ func (s *Store) Chat(ctx context.Context, waJID string) (Chat, error) {
 	return c, nil
 }
 
-// ChatByID loads a chat row by its internal id, which is what a planned delivery
-// carries. Looking a chat up by its WhatsApp jid or by a topic thread does not work
-// for rows whose jid is not on the delivery, and both return ErrInvalid for the
-// zero values a chat-scoped delivery holds.
 func (s *Store) ChatByID(ctx context.Context, id int64) (Chat, error) {
 	if id <= 0 {
 		return Chat{}, ErrInvalid
@@ -144,10 +139,7 @@ func (s *Store) BindTopic(ctx context.Context, waJID string, topic domain.TopicR
 	if err != nil {
 		return safe(err)
 	}
-	// Rows planned for the old topic generation address a thread that no longer
-	// exists. ClaimDelivery requires the generations to match, so leaving them
-	// pending meant they were never claimable again and occupied the outbox quota
-	// forever. Mark them superseded so the state is visible rather than silent.
+
 	if previous.Valid && generation > 0 {
 		if _, err := tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='superseded' WHERE chat_id=(SELECT id FROM bridge_chat WHERE wa_jid=?) AND topic_generation<>? AND state='pending'", waJID, topic.Generation); err != nil {
 			return safe(err)

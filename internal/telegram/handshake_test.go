@@ -11,11 +11,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A single transient failure during the handshake used to latch the client
-// offline for the lifetime of the process: Initialize cleared ready at entry and
-// every later call bailed out in identity() before it could retry. One 429 then
-// stopped all outbound Telegram traffic, which is one of the production
-// symptoms. The client must recover on its own once the API answers again.
 func TestTransientHandshakeFailureDoesNotLatchClientOffline(t *testing.T) {
 	var failing atomic.Bool
 	failing.Store(true)
@@ -61,9 +56,6 @@ func TestTransientHandshakeFailureDoesNotLatchClientOffline(t *testing.T) {
 	}
 }
 
-// The handshake must not re-fetch the immutable identity on every send: that
-// tripled the API calls per message and widened the window where one failure
-// disabled the client.
 func TestRepeatedSendsDoNotRefetchIdentity(t *testing.T) {
 	var getMe atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

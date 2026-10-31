@@ -18,12 +18,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// rawEnvelope is the private payload the bridge stores for a message. It is part
-// of the event's durable identity, so it may only carry what both delivery paths
-// - live stanza and history sync - can produce. The alternate sender/recipient
-// address is not one of them: a live stanza carries the LID/PN pair and a history
-// entry does not, so including it made the same message hash differently
-// depending on how it arrived. whatsmeow persists that mapping itself.
 type rawEnvelope struct {
 	ID        string `json:"id"`
 	Chat      string `json:"chat"`
@@ -57,9 +51,6 @@ func (c *Client) canonical(ctx context.Context, jid types.JID) (types.JID, error
 	return jid, nil
 }
 
-// canonicalString resolves a wire address to the form the event key uses, so a
-// redelivery in the other addressing mode produces the same durable bytes. An
-// address that cannot be parsed or resolved keeps its own non-AD form.
 func (c *Client) canonicalString(ctx context.Context, addr string) string {
 	jid, err := types.ParseJID(addr)
 	if err != nil {
@@ -77,9 +68,7 @@ func (c *Client) NormalizeEvent(ctx context.Context, event any) ([]domain.Event,
 		return c.normalizeMessage(ctx, e)
 	case *events.HistorySync:
 		if c.options.HistoryPolicy != "recent" {
-			// The operator chose not to backfill. Dropping the sync here is the whole
-			// point of the setting: importing it would create topics and messages the
-			// policy explicitly excluded.
+
 			return nil, nil
 		}
 		return c.normalizeHistorySync(ctx, e)
@@ -129,7 +118,7 @@ func (c *Client) normalizeHistorySync(ctx context.Context, e *events.HistorySync
 		if len(messages) == 0 {
 			continue
 		}
-		// Sort messages chronologically: oldest first, newer last
+
 		sort.SliceStable(messages, func(i, j int) bool {
 			mi := messages[i].GetMessage()
 			mj := messages[j].GetMessage()
@@ -322,19 +311,13 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 	if err != nil {
 		return nil, err
 	}
-	// The durable identity is the canonical one, not the address the stanza
-	// happened to arrive with: a redelivery in the other addressing mode must
-	// produce the same bytes or admission reports a conflict.
+
 	privateRaw, err := json.Marshal(rawEnvelope{ID: id, Chat: chat.String(), Sender: author.String(), FromMe: info.IsFromMe, Timestamp: info.Timestamp.UnixMilli(), Payload: payload})
 	if err != nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	digest := sha256.Sum256(payload)
-	// Device is diagnostic, not identity: the dedupe key is platform/chat/author/ID
-	// and a history entry can never carry the sending device. It therefore holds
-	// the canonical author, never the address the stanza arrived with - admission
-	// hashes the whole event, so a raw sender here made a redelivery in the other
-	// addressing mode a conflict. Nothing reads this field for routing.
+
 	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.String(), ID: id, Device: author.String()}
 	e := domain.Event{Key: chat.String() + "/" + author.String() + "/" + id, Source: domain.WhatsApp, Kind: domain.MessageCreate, Chat: chat.String(), Actor: author.String(), Target: &ref, OccurredAt: info.Timestamp, Raw: privateRaw, Version: domain.SourceVersion{Kind: "wa.message", Order: max(0, info.Timestamp.UnixMilli()), Tie: id, Digest: hex.EncodeToString(digest[:])}}
 	metadata := eventMetadata{Source: "message", RawChat: chat.String(), RawAuthor: author.String()}

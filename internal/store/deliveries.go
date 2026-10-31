@@ -188,8 +188,6 @@ func (s *Store) BeginSend(ctx context.Context, id int64, token string, now time.
 	return safe(tx.Commit())
 }
 
-// DeliveryByOperation finds a delivery by its operation key. Operators use it to
-// recover a row they can see in a log but cannot address by numeric id.
 func (s *Store) DeliveryByOperation(ctx context.Context, operationKey string) (DeliveryState, error) {
 	if operationKey == "" || len(operationKey) > 512 {
 		return DeliveryState{}, ErrInvalid
@@ -204,10 +202,6 @@ func (s *Store) DeliveryByOperation(ctx context.Context, operationKey string) (D
 	return s.Delivery(ctx, id)
 }
 
-// ConfirmDelivery records that a delivery already reached the platform even though
-// the bridge never saw the acknowledgement. This is the recovery path for an
-// uncertain send: the operator has verified the message exists, so the row is
-// completed with the delivered part instead of being retried and duplicated.
 func (s *Store) ConfirmDelivery(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error {
 	if id <= 0 || now.IsZero() || len(parts) == 0 || len(parts) > 1024 {
 		return ErrInvalid
@@ -215,9 +209,6 @@ func (s *Store) ConfirmDelivery(ctx context.Context, id int64, parts []domain.De
 	return s.completeAfterConflict(ctx, id, parts, now)
 }
 
-// RetryDelivery puts a terminal row back into the queue. Only uncertain and
-// blocked rows are eligible: a dead row failed permanently, and reviving it would
-// resend a message the platform already rejected.
 func (s *Store) RetryDelivery(ctx context.Context, id int64, now time.Time) error {
 	if id <= 0 || now.IsZero() {
 		return ErrInvalid
@@ -235,8 +226,7 @@ func (s *Store) RetryDelivery(ctx context.Context, id int64, now time.Time) erro
 		return safe(err)
 	}
 	if state != "uncertain" && state != "blocked" {
-		// Trying to retry a pending or succeeded row is a conflict, not a no-op:
-		// the operator's mental model of the state is wrong.
+
 		return ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE bridge_outbox SET state='pending',available_at_ms=?,lease_token=NULL,lease_until_ms=NULL,error_class=NULL WHERE id=?", fenceTime(now).UnixMilli(), id); err != nil {
@@ -245,10 +235,6 @@ func (s *Store) RetryDelivery(ctx context.Context, id int64, now time.Time) erro
 	return safe(tx.Commit())
 }
 
-// DeliveryCounts reports how many outbox rows sit in each state. Uncertain and
-// blocked rows are terminal until an operator acts on them, and until this existed
-// there was no way to see that a queue had any: the bridge looked healthy while
-// messages sat unclaimable.
 func (s *Store) DeliveryCounts(ctx context.Context) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT state, COUNT(*) FROM bridge_outbox GROUP BY state")
 	if err != nil {
@@ -270,8 +256,6 @@ func (s *Store) DeliveryCounts(ctx context.Context) (map[string]int, error) {
 	return counts, nil
 }
 
-// StuckDeliveries lists the rows an operator has to resolve: uncertain sends, which
-// need /bind message or /retry, and blocked sends, which failed on permissions.
 func (s *Store) StuckDeliveries(ctx context.Context, limit int) ([]DeliveryState, error) {
 	if limit <= 0 || limit > 100 {
 		return nil, ErrInvalid

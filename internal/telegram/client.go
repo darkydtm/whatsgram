@@ -81,10 +81,6 @@ func (c *Client) SetLimiterIntervals(minInterval, chatInterval time.Duration) {
 	}
 }
 
-// Initialize performs the full handshake and records when it last succeeded.
-// A failure leaves the client unready but never latched: the next call retries,
-// where the previous version cleared ready at entry and could stay offline for
-// good after a single 429.
 func (c *Client) Initialize(ctx context.Context) error {
 	if err := c.handshake(ctx); err != nil {
 		c.mu.Lock()
@@ -104,9 +100,6 @@ func (c *Client) Initialize(ctx context.Context) error {
 	return nil
 }
 
-// handshake resolves the bot identity and the forum chat. Both are immutable for
-// the lifetime of the process, so they are cached: this removes two of the three
-// API calls the old per-send Initialize made.
 func (c *Client) handshake(ctx context.Context) error {
 	c.mu.RLock()
 	id, username, fresh := c.botID, c.botUsername, !c.readyAt.IsZero() && time.Since(c.readyAt) < identityTTL
@@ -138,9 +131,6 @@ func (c *Client) handshake(ctx context.Context) error {
 	return nil
 }
 
-// verifyRights re-checks the admin rights the bridge depends on. Rights can be
-// revoked at any moment, so this stays on the send path: it is the one check that
-// must never be cached.
 func (c *Client) verifyRights(ctx context.Context) error {
 	c.mu.RLock()
 	botID := c.botID
@@ -175,10 +165,6 @@ func (c *Client) identity() (int64, error) {
 	return c.botID, nil
 }
 
-// ensureIdentity returns the bot identity, handshaking on demand. A single
-// failed handshake must not latch the client permanently offline: the previous
-// ready flag was cleared at the start of every Initialize and never restored
-// unless a retry happened, so one 429 disabled outbound forever.
 func (c *Client) ensureIdentity(ctx context.Context) (int64, error) {
 	c.mu.RLock()
 	id, ready, readyAt := c.botID, c.ready, c.readyAt
@@ -208,9 +194,6 @@ func toTelegramEntities(entities []domain.TextEntity) []models.MessageEntity {
 	return res
 }
 
-// validTarget reports whether a topic reference addresses either the configured
-// forum (topics, negative chat id) or a direct message to an allowed user. Private
-// replies are how a pairing secret reaches only its owner.
 func (c *Client) validTarget(topic domain.TopicRef) bool {
 	if topic.ThreadID < 0 || topic.Generation < 0 {
 		return false
@@ -323,22 +306,16 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 }
 
 const (
-	// maxUploadBytes is the Bot API limit for a general upload.
 	maxUploadBytes = 50 * 1024 * 1024
-	// maxPhotoBytes is the multipart photo limit. Telegram documents 10 MB for
-	// photos specifically and 50 MB for other files; sending a 20 MB JPEG as a photo
-	// is refused at the API, so the local gate has to be the photo limit.
+
 	maxPhotoBytes = media.MaxTelegramPhotoSize
-	// maxTextUnits is the text limit in UTF-16 units.
+
 	maxTextUnits = 4096
-	// maxDownloadBytes is the Bot API getFile cap: a bot cannot download a larger
-	// file, so a bigger response body means a misbehaving endpoint.
+
 	maxDownloadBytes = 20 * 1024 * 1024
-	// maxCaptionUnits is the caption limit in UTF-16 units.
+
 	maxCaptionUnits = 1024
-	// identityTTL bounds how long the cached bot identity and forum chat are
-	// trusted. Both are immutable while the process runs, so re-fetching them on
-	// every send tripled the API calls per message for no benefit.
+
 	identityTTL = 10 * time.Minute
 )
 
@@ -374,9 +351,6 @@ func extensionFor(mime string) string {
 	return ""
 }
 
-// SendMedia sends any non-photo media to the configured forum topic. Photos keep
-// their dedicated path because the Telegram photo endpoint applies its own
-// compression rules.
 func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest) (domain.SendResult, error) {
 	if request.TelegramTopic.ChatID != c.cfg.ChatID || request.TelegramTopic.ThreadID < 0 || request.TelegramTopic.Generation < 0 || !request.Media.Kind.Valid() || request.Media.Kind == domain.MediaPhoto || len(request.Data) == 0 || len(request.Data) > maxUploadBytes || utf16Length(request.Media.Caption) > maxCaptionUnits {
 		return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
@@ -434,15 +408,12 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption | domain.CanPin,
 	}
 	if request.Media.Kind == domain.MediaSticker {
-		// A sticker takes no caption, so it cannot advertise caption editing. It can
-		// still be pinned and reacted to, which is what the flags now say.
+
 		part.Capabilities = domain.CanDelete | domain.CanReact | domain.CanPin
 	}
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
 }
 
-// Pin pins or unpins a message the bridge delivered. Telegram refuses to pin a
-// message the bot cannot see, so the error is surfaced rather than swallowed.
 func (c *Client) Pin(ctx context.Context, ref domain.MessageRef, pinned bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -506,10 +477,7 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error
 	if resp.StatusCode != http.StatusOK {
 		return nil, adapterError(domain.Transient, "download_failed")
 	}
-	// The Bot API refuses getFile for anything over 20 MiB, so a larger body can
-	// only be a misbehaving endpoint. Read it with a cap instead of io.ReadAll:
-	// an unbounded read lets that endpoint decide how much of this process's
-	// memory to consume.
+
 	if resp.ContentLength > maxDownloadBytes {
 		return nil, adapterError(domain.Permanent, "file_too_large")
 	}

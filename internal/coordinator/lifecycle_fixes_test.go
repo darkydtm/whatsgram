@@ -11,15 +11,12 @@ import (
 	"github.com/darkydtm/whatsgram/internal/store"
 )
 
-// Verifies BLOCKER-1: When a message is originally bridge-sent to WhatsApp (BridgeOwned: true),
-// owner-initiated edit and reaction from WhatsApp are forwarded to Telegram and not dropped as echoes.
 func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	ownerJID := "15551234567@s.whatsapp.net"
 	chat := setupActiveChat(t, coord, st, ownerJID, -10012345, 10)
 
-	// 1. Initial message sent from Telegram to WhatsApp
 	tgCreate := makeTelegramMessageEvent("tg-msg-owner-mut-1", -10012345, 42, 10, "Hello bridge")
 	if _, err := st.Accept(ctx, tgCreate); err != nil {
 		t.Fatalf("failed to accept tgCreate: %v", err)
@@ -38,7 +35,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatal("expected non-empty WhatsAppSendID")
 	}
 
-	// Verify WhatsApp part is marked BridgeOwned: true in store
 	parts, err := st.FindParts(ctx, *tgCreate.Target)
 	if err != nil {
 		t.Fatalf("FindParts failed: %v", err)
@@ -54,7 +50,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatalf("expected waPart with BridgeOwned: true, got %+v", waPart)
 	}
 
-	// 2. Owner edits this message from their phone on WhatsApp
 	ownerEdit := domain.Event{
 		Key:        "phone-edit-stanza-1",
 		Source:     domain.WhatsApp,
@@ -83,7 +78,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatalf("StepDelivery owner edit failed: %v (%#v)", err, err)
 	}
 
-	// Verify degraded fallback notice was sent to Telegram (since Telegram part was user-authored, not bridge-owned)
 	lastTg := tgPort.LastSentRequest()
 	if !strings.Contains(lastTg.Content.Text, "✏️ Message edited: You: edited text from phone") {
 		t.Fatalf("expected degraded fallback notice, got: %s", lastTg.Content.Text)
@@ -92,7 +86,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatalf("expected reply to tg-msg-owner-mut-1, got: %+v", lastTg.Content.ReplyTo)
 	}
 
-	// 3. Owner reacts to this message from their phone on WhatsApp
 	ownerReaction := domain.Event{
 		Key:        "phone-rx-stanza-1",
 		Source:     domain.WhatsApp,
@@ -121,7 +114,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatalf("StepDelivery owner reaction failed: %v", err)
 	}
 
-	// Verify reaction was delivered to Telegram
 	tgPort.mu.Lock()
 	reactionCalls := len(tgPort.reactions)
 	var lastRx telegramReactionCall
@@ -137,7 +129,6 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 		t.Fatalf("unexpected reaction delivery: %+v", lastRx)
 	}
 
-	// 4. Bridge echo edit should still be detected and suppressed
 	bridgeSendID := "wa-bridge-send-edit-100"
 	coord.recordBridgeSend(bridgeSendID)
 	echoEdit := domain.Event{
@@ -170,13 +161,11 @@ func TestWhatsAppOwnerMutationOnBridgeSentMessage(t *testing.T) {
 	}
 }
 
-// Verifies BLOCKER-2: Account ownership and permission verification on Telegram edits.
 func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Initial message created by user 42
 	tgCreate := makeTelegramMessageEvent("tg-edit-perm-1", -10012345, 42, 10, "Original text")
 	if _, err := st.Accept(ctx, tgCreate); err != nil {
 		t.Fatalf("failed to accept tgCreate: %v", err)
@@ -191,7 +180,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatalf("expected 1 sent request, got %d", len(waPort.sentRequests))
 	}
 
-	// 2. Authorized edit by original author (user 42)
 	authEdit := tgCreate
 	authEdit.Key = "tg-edit-perm-auth"
 	authEdit.Kind = domain.MessageEdit
@@ -216,7 +204,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatalf("expected 1 edited message on WhatsApp, got %d", editCount)
 	}
 
-	// 3. Unauthorized edit by user 43 (allowed user, but not original author and not driver)
 	unauthEdit1 := authEdit
 	unauthEdit1.Key = "tg-edit-perm-unauth-43"
 	unauthEdit1.Actor = "43"
@@ -241,7 +228,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatalf("expected edit count to remain 1, got %d", editCountAfter)
 	}
 
-	// 4. Unauthorized edit by non-allowed user (user 99)
 	unauthEdit2 := authEdit
 	unauthEdit2.Key = "tg-edit-perm-unauth-99"
 	unauthEdit2.Actor = "99"
@@ -260,8 +246,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatalf("expected ErrNoWork because unauthorized edit by user 99 was dropped, got: %v", err)
 	}
 
-	// 5. Attempt to edit a non-bridge-owned WhatsApp message
-	// Message originated on WhatsApp -> waPart has BridgeOwned: false
 	waMsg := makeWhatsAppMessageEvent("wa-incoming-orig", chat.WhatsAppJID, "15559876543@s.whatsapp.net", false, "WA origin message")
 	if _, err := st.Accept(ctx, waMsg); err != nil {
 		t.Fatalf("failed to accept waMsg: %v", err)
@@ -273,7 +257,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatalf("StepDelivery waMsg failed: %v", err)
 	}
 
-	// Find the Telegram part created for this WhatsApp message
 	parts, err := st.FindParts(ctx, *waMsg.Target)
 	if err != nil {
 		t.Fatalf("FindParts failed: %v", err)
@@ -289,7 +272,6 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 		t.Fatal("expected tgPart for incoming WA message")
 	}
 
-	// User 42 attempts to edit this message from Telegram
 	tgEditOnWA := makeTelegramMessageEvent("tg-edit-on-wa-orig", -10012345, 42, 10, "Edit on WA orig")
 	tgEditOnWA.Kind = domain.MessageEdit
 	tgEditOnWA.Target = &tgPart.Ref
@@ -307,14 +289,11 @@ func TestTelegramEditPermissionsAndOwnership(t *testing.T) {
 	}
 }
 
-// Verifies NON-BLOCKER-1: Transient and rate-limited errors in Telegram edit/delete trigger retry backoff,
-// while permission and permanent errors fall back to notice messages.
 func TestTelegramEditDeleteTransientRetry(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// Message 1 originated on WhatsApp and forwarded to Telegram (Telegram part is BridgeOwned: true)
 	createEvent1 := makeWhatsAppMessageEvent("wa-msg-retry-test-1", chat.WhatsAppJID, "15559876543@s.whatsapp.net", false, "initial text 1")
 	if _, err := st.Accept(ctx, createEvent1); err != nil {
 		t.Fatalf("failed to accept: %v", err)
@@ -326,7 +305,6 @@ func TestTelegramEditDeleteTransientRetry(t *testing.T) {
 		t.Fatalf("StepDelivery create 1 failed: %v", err)
 	}
 
-	// 1. Transient error on Telegram edit should return error for backoff retry (no immediate fallback notice)
 	tgPort.mu.Lock()
 	tgPort.editErr = domain.AdapterError{
 		Class: domain.Transient,
@@ -363,7 +341,6 @@ func TestTelegramEditDeleteTransientRetry(t *testing.T) {
 		t.Fatalf("expected no fallback notice sent on transient error, got %d sent requests", tgSentAfter)
 	}
 
-	// Message 2 for testing delete rate limiting independently
 	createEvent2 := makeWhatsAppMessageEvent("wa-msg-retry-test-2", chat.WhatsAppJID, "15559876543@s.whatsapp.net", false, "initial text 2")
 	if _, err := st.Accept(ctx, createEvent2); err != nil {
 		t.Fatalf("failed to accept: %v", err)
@@ -375,7 +352,6 @@ func TestTelegramEditDeleteTransientRetry(t *testing.T) {
 		t.Fatalf("StepDelivery create 2 failed: %v", err)
 	}
 
-	// 2. RateLimited error on Telegram delete should return error for backoff retry (no immediate fallback notice)
 	tgPort.mu.Lock()
 	tgPort.deleteErr = domain.AdapterError{
 		Class: domain.RateLimited,

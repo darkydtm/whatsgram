@@ -151,7 +151,6 @@ func TestMetaSyncGroupTopicAndCard(t *testing.T) {
 		t.Errorf("expected participants in card, got: %s", groupCard.Content.Text)
 	}
 
-	// Alice had an existing topic, so she should have a link. Bob had none, so no recursive topic was created.
 	if len(groupCard.Content.Entities) != 1 || groupCard.Content.Entities[0].URL != aliceTopic.URL() {
 		t.Fatalf("expected 1 text_link entity pointing to Alice topic, got: %+v", groupCard.Content.Entities)
 	}
@@ -318,7 +317,6 @@ func TestContactTopicNamingPriorityAndFieldIsolation(t *testing.T) {
 	ctx := context.Background()
 	waPort.contacts = make(map[string]domain.ContactMeta)
 
-	// 1. Contact with Name and Phone
 	namedJID := "15551111111@s.whatsapp.net"
 	waPort.contacts[namedJID] = domain.ContactMeta{
 		JID:   namedJID,
@@ -334,7 +332,6 @@ func TestContactTopicNamingPriorityAndFieldIsolation(t *testing.T) {
 		t.Errorf("expected title 'Dmitry', got %q", ch1.Title)
 	}
 
-	// 2. Contact without Name, with Phone
 	phoneOnlyJID := "15552222222@s.whatsapp.net"
 	waPort.contacts[phoneOnlyJID] = domain.ContactMeta{
 		JID:   phoneOnlyJID,
@@ -350,7 +347,6 @@ func TestContactTopicNamingPriorityAndFieldIsolation(t *testing.T) {
 		t.Errorf("expected title '+15552222222', got %q", ch2.Title)
 	}
 
-	// 3. Contact without Name and without Phone (e.g. raw JID)
 	bareJID := "15553333333@lid"
 	waPort.contacts[bareJID] = domain.ContactMeta{
 		JID:   bareJID,
@@ -366,7 +362,6 @@ func TestContactTopicNamingPriorityAndFieldIsolation(t *testing.T) {
 		t.Errorf("expected title %q, got %q", bareJID, ch3.Title)
 	}
 
-	// Verify meta-cards have proper fields
 	for _, req := range tgPort.sentRequests {
 		if req.TelegramTopic.ThreadID == phoneTopic.ThreadID {
 			if !strings.Contains(req.Content.Text, "ID: "+phoneOnlyJID) {
@@ -435,7 +430,6 @@ func TestTopicMetaCardWithAvatarPhotoAndFallback(t *testing.T) {
 		t.Fatalf("expected caption to contain meta-card, got: %s", lastPhoto.Caption)
 	}
 
-	// Now test fallback when avatar is not present
 	noAvatarJID := "15558888888@s.whatsapp.net"
 	waPort.contacts[noAvatarJID] = domain.ContactMeta{
 		JID:   noAvatarJID,
@@ -473,7 +467,6 @@ func TestHistorySyncMessageChronologicalDeliveryToTelegram(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3 history messages with chronological timestamps
 	t1 := time.Unix(1000, 0)
 	t2 := time.Unix(2000, 0)
 	t3 := time.Unix(3000, 0)
@@ -490,7 +483,6 @@ func TestHistorySyncMessageChronologicalDeliveryToTelegram(t *testing.T) {
 	ev3.OccurredAt = t3
 	ev3.Version.Order = t3.UnixMilli()
 
-	// Ingest chronologically
 	if _, err := st.Accept(ctx, ev1); err != nil {
 		t.Fatal(err)
 	}
@@ -501,20 +493,18 @@ func TestHistorySyncMessageChronologicalDeliveryToTelegram(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Step inbox for each
 	for i := 0; i < 3; i++ {
 		if err := coord.StepInbox(ctx); err != nil {
 			t.Fatalf("StepInbox %d failed: %v", i, err)
 		}
 	}
-	// Step delivery for each
+
 	for i := 0; i < 3; i++ {
 		if err := coord.StepDelivery(ctx); err != nil {
 			t.Fatalf("StepDelivery %d failed: %v", i, err)
 		}
 	}
 
-	// Check delivery order in tgPort
 	var sentMessages []string
 	for _, req := range tgPort.sentRequests {
 		if req.TelegramTopic.ThreadID == topic.ThreadID && !strings.Contains(req.Content.Text, "Справка") {
@@ -556,12 +546,10 @@ func TestAutomaticMetaCardUpdateOnGroupChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify meta card sent initially
 	if len(tgPort.sentRequests) == 0 {
 		t.Fatal("expected initial meta card sent")
 	}
 
-	// Update group metadata
 	waPort.groups[chatJID] = domain.GroupMeta{
 		JID:  chatJID,
 		Name: "Updated Group Name",
@@ -571,12 +559,10 @@ func TestAutomaticMetaCardUpdateOnGroupChange(t *testing.T) {
 		},
 	}
 
-	// Call UpdateMetaCard
 	if err := coord.UpdateMetaCard(ctx, chatJID); err != nil {
 		t.Fatalf("UpdateMetaCard failed: %v", err)
 	}
 
-	// Verify edit occurred
 	if len(tgPort.editedMetaMessages) != 1 {
 		t.Fatalf("expected 1 edited meta message, got %d", len(tgPort.editedMetaMessages))
 	}

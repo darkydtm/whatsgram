@@ -8,8 +8,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/admin"
 )
 
-// A pairing secret is a credential: publishing it into the shared meta group lets
-// any member link their own device to the bridge's WhatsApp account.
 func TestPairRepliesPrivately(t *testing.T) {
 	coord, _, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -27,8 +25,6 @@ func TestPairRepliesPrivately(t *testing.T) {
 	}
 }
 
-// An unroutable message used to be completed in complete silence, so a user typing
-// into an unbound topic lost their message with no feedback at all.
 func TestUnroutableMessageNotifiesUser(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

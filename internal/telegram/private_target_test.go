@@ -10,9 +10,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A private reply exists so a credential never lands in the shared forum. The
-// adapter must honour the requested chat: sending to the configured forum while
-// believing it answered a DM is exactly the leak this guards against.
 func TestSendTextHonoursRequestedChatID(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

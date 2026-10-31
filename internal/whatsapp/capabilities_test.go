@@ -9,9 +9,6 @@ import (
 	"go.mau.fi/whatsmeow"
 )
 
-// A photo part must not claim CanEditText. EditOwnText rebuilds a text body, so a
-// caption revision planned against a photo used to be accepted by the coordinator
-// and then fail in the adapter, leaving the old caption in place.
 func TestMediaPartsDoNotAdvertiseTextEditing(t *testing.T) {
 	d := deviceFixture(t, true)
 	c, err := New(context.Background(), d, Options{})

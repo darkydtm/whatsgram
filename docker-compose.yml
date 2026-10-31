@@ -1,5 +1,3 @@
-# Pull-only deployment. Run: docker compose pull && docker compose up -d
-# For local builds, run: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 services:
   whatsgram:
     image: ${WHATSGRAM_IMAGE:-ghcr.io/darkydtm/whatsgram:latest}
@@ -17,9 +15,7 @@ services:
       - WHATSGRAM_DATABASE_PATH=/data/whatsgram.db
       - TZ=UTC
     volumes:
-      # A named volume inherits the ownership of the image's /data directory
-      # (uid 1000). A bind mount hides it, so a fresh install ran as uid 1000
-      # against a root-owned host directory and the store failed to open.
+
       - whatsgram-data:/data
 
 volumes:

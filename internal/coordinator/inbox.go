@@ -73,8 +73,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 	}
 
 	if decision.Kind != admin.Bridge {
-		// A rejected message is still something the user typed. Completing it
-		// silently made a policy denial indistinguishable from a successful send.
+
 		c.notifyPolicyReject(ctx, e, in, decision)
 		return c.completeInbox(ctx, e, token, now)
 	}
@@ -95,8 +94,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 
 	chat, err := c.store.ChatByTopic(ctx, chatID, threadID)
 	if err != nil || chat.State != store.ChatActive || chat.WhatsAppJID == "" {
-		// Never complete silently: an unroutable message is data the user typed.
-		// Tell them where it went wrong instead of swallowing the update.
+
 		c.notifyUnroutable(ctx, e, threadID)
 		return c.completeInbox(ctx, e, token, now)
 	}
@@ -340,8 +338,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 		textContent = &domain.TextContent{}
 	}
 	if textContent.Text == "" && textContent.ReplyTo == nil && e.Media == nil {
-		// Nothing to forward: an empty text would be rejected as a permanent
-		// failure by the adapter, stranding the outbox row forever.
+
 		return c.completeInbox(ctx, e, token, now)
 	}
 
@@ -571,12 +568,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 		return c.store.PlanEvent(ctx, e, token, []domain.Delivery{delivery}, now)
 
 	default:
-		// An unsupported event has no delivery the store will accept: it plans
-		// message.create, and admission requires the delivery kind to equal the
-		// event kind. Left leased the row expires, is re-claimed and rejected
-		// again on every poll, churning forever without ever reaching a terminal
-		// state. Retire it instead. A message that is merely unrenderable keeps
-		// its fallback notice below: only the unsupported kind is retired.
+
 		if e.Kind == domain.KindUnsupported {
 			return c.completeInbox(ctx, e, token, now)
 		}
@@ -701,16 +693,11 @@ func (c *Coordinator) isBridgeDispatched(ctx context.Context, e domain.Event, ta
 	}
 }
 
-// notifyUnroutable tells the user their message could not be routed, instead of
-// completing the inbox row in silence. It never fails the handler: a missing
-// notice must not stall the queue.
 func (c *Coordinator) notifyUnroutable(ctx context.Context, e domain.Event, threadID int64) {
 	if e.Source != domain.Telegram || e.Kind != domain.MessageCreate && e.Kind != domain.MessageEdit {
 		return
 	}
-	// A message in the forum's General topic carries no thread id, and that is
-	// exactly where an unbound message most often lands. Answering there means
-	// posting to the forum root, which is what thread 0 addresses.
+
 	if threadID < 0 {
 		threadID = 0
 	}
@@ -724,9 +711,6 @@ func (c *Coordinator) notifyUnroutable(ctx context.Context, e domain.Event, thre
 	}
 }
 
-// notifyPolicyReject tells the sender why their message was not forwarded. It
-// only speaks for input the bridge actually received from a user, never for
-// updates it ignored on purpose (edits of foreign messages, bot chatter).
 func (c *Coordinator) notifyPolicyReject(ctx context.Context, e domain.Event, in admin.Input, decision admin.Decision) {
 	if e.Source != domain.Telegram || decision.Kind == admin.Ignore || in.UserID <= 0 {
 		return
@@ -740,8 +724,7 @@ func (c *Coordinator) notifyPolicyReject(ctx context.Context, e domain.Event, in
 		text = "This message was not forwarded."
 	}
 	if decision.Code == "wrong-chat" {
-		// The message came from a chat the bridge does not manage: answering there
-		// would leak the meta-group policy into an unrelated chat.
+
 		return
 	}
 	if _, err := c.tgPort.SendText(ctx, domain.SendTextRequest{
@@ -749,10 +732,7 @@ func (c *Coordinator) notifyPolicyReject(ctx context.Context, e domain.Event, in
 		TelegramTopic: domain.TopicRef{ChatID: c.cfg.Telegram.ChatID, ThreadID: threadID},
 		Content:       domain.TextContent{Text: "⚠️ " + text},
 	}); err != nil {
-		// The refusal itself is already recorded by the inbox transition. Losing
-		// the notice silently would leave an operator with a bridge that looks
-		// healthy while every message from the configured chat is refused, which is
-		// exactly what a wrong allowlist or chat id looks like from outside.
+
 		c.warn("could not tell the sender their message was refused", "inbox", e.InboxID, "code", decision.Code, "error", err)
 	}
 }

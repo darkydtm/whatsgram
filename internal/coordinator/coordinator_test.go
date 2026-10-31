@@ -50,9 +50,7 @@ type fakeTelegramPort struct {
 	reactionErr        error
 	editedMetaMessages []telegramMetaEditCall
 	downloadData       []byte
-	// failOpPrefix makes sendErr apply only to requests whose operation key starts
-	// with this prefix, so a test can fail the delivery while the notice about it
-	// still goes through.
+
 	failOpPrefix string
 }
 
@@ -310,8 +308,7 @@ type fakeWhatsAppPort struct {
 	commonGroups    map[string][]domain.GroupMeta
 	avatars         map[string][]byte
 	sentMedia       []domain.SendMediaRequest
-	// downloadResult is what DownloadMedia returns, so a test can declare a mime
-	// type and filename the way a real sender does.
+
 	downloadResult domain.DownloadedMedia
 }
 
@@ -695,8 +692,6 @@ func TestAdminCommandsPairing(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	// The QR is delivered asynchronously so the inbox handler is never blocked
-	// waiting for a pairing notice; wait for the photo instead of the reply.
 	waitForPhoto(t, tgPort)
 	lastPhoto := tgPort.LastSentPhoto()
 	if len(lastPhoto.Data) == 0 {
@@ -736,7 +731,6 @@ func TestAdminCommandsPairingPhotoFallback(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	// The photo send fails, so the secret must fall back to a private text.
 	waitForText(t, tgPort, "Secret:")
 	lastTg := tgPort.LastSentRequest()
 	if !strings.Contains(lastTg.Content.Text, "Secret:") {
@@ -1268,8 +1262,7 @@ func TestBotAddressedCommands(t *testing.T) {
 	if err := coord.StepInbox(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The command is acknowledged at once and the code follows asynchronously, so
-	// accept either the acknowledgement or the delivered QR caption.
+
 	waitForPhoto(t, tgPort)
 	lastTg := tgPort.LastSentRequest()
 	if !strings.Contains(lastTg.Content.Text, "QR pairing started") && !strings.Contains(lastTg.Content.Text, "WhatsApp QR Pairing") {
@@ -1313,8 +1306,6 @@ func TestBotAddressedCommands(t *testing.T) {
 	}
 }
 
-// waitForPhoto blocks until the fake posted a photo, which is how the asynchronous
-// pairing flow delivers a QR code.
 func waitForPhoto(t *testing.T, port *fakeTelegramPort) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -1330,7 +1321,6 @@ func waitForPhoto(t *testing.T, port *fakeTelegramPort) {
 	t.Fatal("no QR photo was delivered")
 }
 
-// waitForText blocks until a sent text contains want.
 func waitForText(t *testing.T, port *fakeTelegramPort, want string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -1348,15 +1338,12 @@ func waitForText(t *testing.T, port *fakeTelegramPort, want string) {
 	t.Fatalf("no text containing %q was delivered", want)
 }
 
-// sentTextCount reports how many text sends the fake has recorded so far.
 func (f *fakeTelegramPort) sentTextCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.sentRequests)
 }
 
-// chatForDelivery discovers and binds a chat, because a failure can only be
-// reported into a topic that exists.
 func chatForDelivery(t *testing.T, s *store.Store) store.Chat {
 	t.Helper()
 	ctx := context.Background()
@@ -1367,8 +1354,7 @@ func chatForDelivery(t *testing.T, s *store.Store) store.Chat {
 	if err := s.BindTopic(ctx, jid, domain.TopicRef{ChatID: -10012345, ThreadID: 911, Generation: 1}); err != nil {
 		t.Fatalf("bind: %v", err)
 	}
-	// SetChatState takes the internal row id and the topic generation, not the
-	// telegram chat id.
+
 	row, err := s.Chat(ctx, jid)
 	if err != nil {
 		t.Fatalf("chat: %v", err)

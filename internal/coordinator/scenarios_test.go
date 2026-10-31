@@ -42,13 +42,11 @@ func setupActiveChat(t *testing.T, coord *Coordinator, st *store.Store, waJID st
 	return chat
 }
 
-// Scenario 1: Create + multiple edits Telegram -> WhatsApp.
 func TestScenario1_CreateAndMultipleEditsTelegramToWhatsApp(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Initial message create
 	createEvent := makeTelegramMessageEvent("msg-1", -10012345, 42, 10, "original message")
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept create event: %v", err)
@@ -66,7 +64,6 @@ func TestScenario1_CreateAndMultipleEditsTelegramToWhatsApp(t *testing.T) {
 		t.Fatalf("unexpected WA sent text: %s", waPort.sentRequests[0].Content.Text)
 	}
 
-	// 2. First edit
 	edit1 := createEvent
 	edit1.Key = "msg-1-edit-1"
 	edit1.Kind = domain.MessageEdit
@@ -92,7 +89,6 @@ func TestScenario1_CreateAndMultipleEditsTelegramToWhatsApp(t *testing.T) {
 		t.Fatalf("unexpected WA edit target chat: %s", waPort.editedMessages[0].Ref.Chat)
 	}
 
-	// 3. Second edit
 	edit2 := createEvent
 	edit2.Key = "msg-1-edit-2"
 	edit2.Kind = domain.MessageEdit
@@ -116,13 +112,11 @@ func TestScenario1_CreateAndMultipleEditsTelegramToWhatsApp(t *testing.T) {
 	}
 }
 
-// Scenario 2: Create + edits WhatsApp -> Telegram.
 func TestScenario2_CreateAndEditsWhatsAppToTelegram(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Initial message from WhatsApp
 	createEvent := makeWhatsAppMessageEvent("wa-msg-1", chat.WhatsAppJID, chat.WhatsAppJID, false, "hello from whatsapp")
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept WA create event: %v", err)
@@ -140,7 +134,6 @@ func TestScenario2_CreateAndEditsWhatsAppToTelegram(t *testing.T) {
 		t.Fatalf("unexpected TG sent text: %s", tgPort.sentRequests[0].Content.Text)
 	}
 
-	// 2. First edit from WhatsApp
 	edit1 := createEvent
 	edit1.Key = "wa-msg-1/edit-1"
 	edit1.Kind = domain.MessageEdit
@@ -163,7 +156,6 @@ func TestScenario2_CreateAndEditsWhatsAppToTelegram(t *testing.T) {
 		t.Fatalf("unexpected TG edited text: %s", tgPort.editedMessages[0].Content.Text)
 	}
 
-	// 3. Second edit from WhatsApp
 	edit2 := createEvent
 	edit2.Key = "wa-msg-1/edit-2"
 	edit2.Kind = domain.MessageEdit
@@ -187,13 +179,11 @@ func TestScenario2_CreateAndEditsWhatsAppToTelegram(t *testing.T) {
 	}
 }
 
-// Scenario 3: Edit from owner's other device with fallback notice when Telegram representation cannot be edited.
 func TestScenario3_WhatsAppOwnerOtherDeviceEditFallbackNotice(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// Create initial message
 	createEvent := makeWhatsAppMessageEvent("wa-msg-fallback", chat.WhatsAppJID, "15551234567@s.whatsapp.net", true, "initial text")
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept: %v", err)
@@ -205,13 +195,11 @@ func TestScenario3_WhatsAppOwnerOtherDeviceEditFallbackNotice(t *testing.T) {
 		t.Fatalf("StepDelivery failed: %v", err)
 	}
 
-	// Telegram port edit fails with permission denied (e.g. message too old or rights lost)
 	tgPort.editErr = domain.AdapterError{
 		Class: domain.Permission,
 		Code:  "permission_denied",
 	}
 
-	// WhatsApp edit arrives from owner
 	editEvent := createEvent
 	editEvent.Key = "wa-msg-fallback/edit-fallback"
 	editEvent.Kind = domain.MessageEdit
@@ -228,7 +216,6 @@ func TestScenario3_WhatsAppOwnerOtherDeviceEditFallbackNotice(t *testing.T) {
 		t.Fatalf("StepDelivery edit failed: %v", err)
 	}
 
-	// Verify fallback notification was sent to Telegram
 	lastTg := tgPort.LastSentRequest()
 	if !strings.Contains(lastTg.Content.Text, "✏️ Message edited: You: edited text from phone") {
 		t.Fatalf("expected degraded edit notification, got: %s", lastTg.Content.Text)
@@ -238,13 +225,11 @@ func TestScenario3_WhatsAppOwnerOtherDeviceEditFallbackNotice(t *testing.T) {
 	}
 }
 
-// Scenario 4: Reaction: add, replace, remove.
 func TestScenario4_ReactionsLifecycle(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Create a WhatsApp message
 	createEvent := makeWhatsAppMessageEvent("rx-target-msg", chat.WhatsAppJID, chat.WhatsAppJID, false, "message to react to")
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept: %v", err)
@@ -256,7 +241,6 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		t.Fatalf("StepDelivery create failed: %v", err)
 	}
 
-	// A. WhatsApp -> Telegram: Add reaction
 	rxAdd := createEvent
 	rxAdd.Key = "rx-target-msg/rx-add"
 	rxAdd.Kind = domain.ReactionSet
@@ -276,7 +260,6 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		t.Fatalf("expected TG reaction '👍', got: %+v", tgPort.reactions)
 	}
 
-	// B. WhatsApp -> Telegram: Replace reaction
 	rxReplace := createEvent
 	rxReplace.Key = "rx-target-msg/rx-replace"
 	rxReplace.Kind = domain.ReactionSet
@@ -296,7 +279,6 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		t.Fatalf("expected TG reaction '🔥', got: %+v", tgPort.reactions)
 	}
 
-	// C. WhatsApp -> Telegram: Remove reaction
 	rxRemove := createEvent
 	rxRemove.Key = "rx-target-msg/rx-remove"
 	rxRemove.Kind = domain.ReactionSet
@@ -316,7 +298,6 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		t.Fatalf("expected TG reaction empty (removed), got: %+v", tgPort.reactions)
 	}
 
-	// D. Telegram -> WhatsApp: Reaction from driver
 	parts, err := st.FindParts(ctx, *createEvent.Target)
 	if err != nil {
 		t.Fatalf("failed to find parts: %v", err)
@@ -337,7 +318,7 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		Source:           domain.Telegram,
 		Kind:             domain.ReactionSet,
 		Chat:             tgPart.Ref.Chat,
-		Actor:            "42", // allowed driver
+		Actor:            "42",
 		TelegramThreadID: 10,
 		Target:           &tgPart.Ref,
 		Version: domain.SourceVersion{
@@ -363,10 +344,9 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 		t.Fatalf("expected WA reaction '❤️', got: %+v", waPort.reactions)
 	}
 
-	// Non-driver reaction should be ignored
 	tgRxNonDriver := tgRx
 	tgRxNonDriver.Key = "tg-rx-non-driver"
-	tgRxNonDriver.Actor = "99" // unauthorized non-driver
+	tgRxNonDriver.Actor = "99"
 	tgRxNonDriver.Version.Order = 600
 	tgRxNonDriver.Version.Tie = "tg-rx-non-driver"
 	if _, err := st.Accept(ctx, tgRxNonDriver); err != nil {
@@ -378,13 +358,11 @@ func TestScenario4_ReactionsLifecycle(t *testing.T) {
 	}
 }
 
-// Scenario 5: Revoke in WhatsApp and /del in Telegram.
 func TestScenario5_RevokeInWhatsAppAndDelInTelegram(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// --- Part A: WhatsApp revoke -> Telegram delete ---
 	waMsg := makeWhatsAppMessageEvent("wa-to-revoke", chat.WhatsAppJID, chat.WhatsAppJID, false, "message to revoke")
 	if _, err := st.Accept(ctx, waMsg); err != nil {
 		t.Fatalf("failed to accept waMsg: %v", err)
@@ -414,7 +392,6 @@ func TestScenario5_RevokeInWhatsAppAndDelInTelegram(t *testing.T) {
 		t.Fatalf("expected message to be tombstoned in store, state: %+v, err: %v", msgState, err)
 	}
 
-	// --- Part B: WhatsApp revoke with Telegram delete failure -> fallback notice ---
 	waMsg2 := makeWhatsAppMessageEvent("wa-to-revoke-fallback", chat.WhatsAppJID, chat.WhatsAppJID, false, "message to revoke fallback")
 	if _, err := st.Accept(ctx, waMsg2); err != nil {
 		t.Fatalf("failed to accept waMsg2: %v", err)
@@ -445,10 +422,8 @@ func TestScenario5_RevokeInWhatsAppAndDelInTelegram(t *testing.T) {
 		t.Fatalf("expected revoke fallback notification, got: %s", lastTg.Content.Text)
 	}
 
-	// Reset delete error
 	tgPort.deleteErr = nil
 
-	// --- Part C: /del in Telegram -> WhatsApp revoke ---
 	tgMsg := makeTelegramMessageEvent("1001", -10012345, 42, 10, "telegram message to delete")
 	if _, err := st.Accept(ctx, tgMsg); err != nil {
 		t.Fatalf("failed to accept tgMsg: %v", err)
@@ -456,7 +431,6 @@ func TestScenario5_RevokeInWhatsAppAndDelInTelegram(t *testing.T) {
 	_ = coord.StepInbox(ctx)
 	_ = coord.StepDelivery(ctx)
 
-	// Send /del in reply to message 1001
 	delCmd := makeTelegramMessageEvent("1002", -10012345, 42, 10, "/del")
 	delCmd.Text.ReplyTo = &domain.MessageRef{
 		Platform: domain.Telegram,
@@ -487,13 +461,11 @@ func TestScenario5_RevokeInWhatsAppAndDelInTelegram(t *testing.T) {
 	}
 }
 
-// Scenario 6: Duplicate events & loop prevention.
 func TestScenario6_DuplicateEventsAndLoopPrevention(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Initial message from WhatsApp
 	msg := makeWhatsAppMessageEvent("wa-dedupe-1", chat.WhatsAppJID, chat.WhatsAppJID, false, "dedupe test message")
 	adm, err := st.Accept(ctx, msg)
 	if err != nil || !adm.Inserted {
@@ -505,13 +477,11 @@ func TestScenario6_DuplicateEventsAndLoopPrevention(t *testing.T) {
 		t.Fatalf("expected 1 sent message to TG, got %d", len(tgPort.sentRequests))
 	}
 
-	// 2. Duplicate admission attempt with same key
 	admDup, err := st.Accept(ctx, msg)
 	if err != nil || admDup.Inserted {
 		t.Fatalf("expected duplicate not inserted, got inserted=%v, err=%v", admDup.Inserted, err)
 	}
 
-	// 3. Loop prevention: bridge send record matches WhatsApp echo
 	sendID := "wa-bridge-send-echo-123"
 	coord.recordBridgeSend(sendID)
 
@@ -523,20 +493,17 @@ func TestScenario6_DuplicateEventsAndLoopPrevention(t *testing.T) {
 		t.Fatalf("StepInbox on echo failed: %v", err)
 	}
 
-	// Verify no new deliveries planned for TG
 	if len(tgPort.sentRequests) != 1 {
 		t.Fatalf("echo message must not be sent to Telegram, count: %d", len(tgPort.sentRequests))
 	}
 }
 
-// Scenario 7: Out-of-order events: edit arrives before create mapping exists (verify retry/quarantine or deferral).
 func TestScenario7_OutOfOrderEditBeforeCreate(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	coord.cfg.Runtime.RetryBase = 50 * time.Millisecond
 	ctx := context.Background()
 	_ = setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Edit event arrives before create
 	createEvent := makeTelegramMessageEvent("msg-out-of-order", -10012345, 42, 10, "original text now")
 	editEvent := createEvent
 	editEvent.Key = "msg-out-of-order-edit"
@@ -549,19 +516,16 @@ func TestScenario7_OutOfOrderEditBeforeCreate(t *testing.T) {
 		t.Fatalf("failed to accept early edit: %v", err)
 	}
 
-	// 2. Process early edit: should be deferred because target is not mapped
 	if err := coord.StepInbox(ctx); err != nil {
 		t.Fatalf("StepInbox early edit failed: %v", err)
 	}
 
-	// Next claim immediately should find no work because edit was deferred to future
 	now := time.Now()
 	_, _, err := st.ClaimInbox(ctx, now, 10*time.Second)
 	if !errors.Is(err, store.ErrNoWork) {
 		t.Fatalf("expected ErrNoWork while deferred, got %v", err)
 	}
 
-	// 3. Now create event arrives
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept create: %v", err)
 	}
@@ -572,7 +536,6 @@ func TestScenario7_OutOfOrderEditBeforeCreate(t *testing.T) {
 		t.Fatalf("StepDelivery create failed: %v", err)
 	}
 
-	// 4. Wait for deferral backoff to pass
 	time.Sleep(150 * time.Millisecond)
 	if err := coord.StepInbox(ctx); err != nil {
 		t.Fatalf("StepInbox on deferred edit failed: %v", err)
@@ -581,7 +544,6 @@ func TestScenario7_OutOfOrderEditBeforeCreate(t *testing.T) {
 		t.Fatalf("StepDelivery on deferred edit failed: %v", err)
 	}
 
-	// Verify both create and edit reached WhatsApp
 	if len(waPort.sentRequests) != 1 {
 		t.Fatalf("expected 1 WA sent request, got %d", len(waPort.sentRequests))
 	}
@@ -593,13 +555,11 @@ func TestScenario7_OutOfOrderEditBeforeCreate(t *testing.T) {
 	}
 }
 
-// Scenario 8: Late edit arriving after deletion (verify rejection/conflict).
 func TestScenario8_LateEditArrivingAfterDeletion(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// 1. Create message
 	createEvent := makeWhatsAppMessageEvent("wa-late-edit-target", chat.WhatsAppJID, chat.WhatsAppJID, false, "initial")
 	if _, err := st.Accept(ctx, createEvent); err != nil {
 		t.Fatalf("failed to accept create: %v", err)
@@ -607,7 +567,6 @@ func TestScenario8_LateEditArrivingAfterDeletion(t *testing.T) {
 	_ = coord.StepInbox(ctx)
 	_ = coord.StepDelivery(ctx)
 
-	// 2. Revoke message
 	revokeEvent := createEvent
 	revokeEvent.Key = "wa-late-edit-target/revoke"
 	revokeEvent.Kind = domain.MessageRevoke
@@ -619,13 +578,11 @@ func TestScenario8_LateEditArrivingAfterDeletion(t *testing.T) {
 	_ = coord.StepInbox(ctx)
 	_ = coord.StepDelivery(ctx)
 
-	// Verify tombstone in store
 	msgState, err := st.Message(ctx, *createEvent.Target)
 	if err != nil || !msgState.Tombstone {
 		t.Fatalf("message should be tombstoned, got state=%+v, err=%v", msgState, err)
 	}
 
-	// 3. Late edit arrives after tombstone
 	lateEdit := createEvent
 	lateEdit.Key = "wa-late-edit-target/late-edit"
 	lateEdit.Kind = domain.MessageEdit
@@ -639,7 +596,6 @@ func TestScenario8_LateEditArrivingAfterDeletion(t *testing.T) {
 	initialWaEdits := len(waPort.editedMessages)
 	_ = coord.StepInbox(ctx)
 
-	// Ensure no new delivery is planned or sent
 	err = coord.StepDelivery(ctx)
 	if !errors.Is(err, store.ErrNoWork) {
 		t.Fatalf("expected ErrNoWork after late edit on tombstone, got %v", err)
@@ -648,14 +604,12 @@ func TestScenario8_LateEditArrivingAfterDeletion(t *testing.T) {
 		t.Fatalf("late edit on tombstone must not produce new edit delivery")
 	}
 
-	// Verify message remains tombstoned in store
 	msgStateAfter, err := st.Message(ctx, *createEvent.Target)
 	if err != nil || !msgStateAfter.Tombstone {
 		t.Fatalf("message must remain tombstoned, got state=%+v", msgStateAfter)
 	}
 }
 
-// Scenario 9: 429 rate limit & backoff recovery.
 func TestScenario9_RateLimit429AndBackoffRecovery(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	coord.cfg.Runtime.RetryBase = 100 * time.Millisecond
@@ -677,25 +631,21 @@ func TestScenario9_RateLimit429AndBackoffRecovery(t *testing.T) {
 		t.Fatalf("ClaimDelivery failed: %v", err)
 	}
 
-	// Adapter encounters 429 rate limit with RetryAfter
 	rateLimitErr := domain.AdapterError{
 		Class:      domain.RateLimited,
 		Code:       "rate_limited",
 		RetryAfter: 300 * time.Millisecond,
 	}
 
-	// Coordinator handles rate limit before send is marked started
 	if err := coord.handleDeliveryError(ctx, delivery, rateLimitErr, false, now); err != nil {
 		t.Fatalf("handleDeliveryError failed: %v", err)
 	}
 
-	// Immediate claim before backoff duration must return ErrNoWork
 	_, err = st.ClaimDelivery(ctx, now.Add(100*time.Millisecond), 10*time.Second)
 	if !errors.Is(err, store.ErrNoWork) {
 		t.Fatalf("expected ErrNoWork during backoff, got %v", err)
 	}
 
-	// After backoff duration (300ms), delivery is claimable again
 	future := now.Add(400 * time.Millisecond)
 	redelivery, err := st.ClaimDelivery(ctx, future, 10*time.Second)
 	if err != nil {
@@ -725,7 +675,6 @@ func TestScenario9_RateLimit429AndBackoffRecovery(t *testing.T) {
 	}
 }
 
-// Scenario 10: Restart with pending deliveries and active leases.
 func TestScenario10_RestartWithPendingDeliveriesAndActiveLeases(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -739,26 +688,22 @@ func TestScenario10_RestartWithPendingDeliveriesAndActiveLeases(t *testing.T) {
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	// Claim delivery with short lease
 	now := time.Now()
 	d, err := st.ClaimDelivery(ctx, now, 200*time.Millisecond)
 	if err != nil {
 		t.Fatalf("ClaimDelivery failed: %v", err)
 	}
 
-	// Simulate restart after lease expires: lease expired in store
 	future := now.Add(500 * time.Millisecond)
 	if err := st.RecoverExpiredLeases(ctx, future); err != nil {
 		t.Fatalf("RecoverExpiredLeases failed: %v", err)
 	}
 
-	// New coordinator instance starts up
 	coord2, err := New(coord.cfg, st, coord.tgPort, waPort, coord.pairingPort, coord.policy)
 	if err != nil {
 		t.Fatalf("New coordinator 2 failed: %v", err)
 	}
 
-	// Delivery can now be claimed and executed by new coordinator
 	d2, err := st.ClaimDelivery(ctx, future, 10*time.Second)
 	if err != nil {
 		t.Fatalf("new coordinator could not claim delivery: %v", err)
@@ -787,7 +732,6 @@ func TestScenario10_RestartWithPendingDeliveriesAndActiveLeases(t *testing.T) {
 	}
 }
 
-// Scenario 11: Fail after send, before result commit (at-least-once / deduplication).
 func TestScenario11_FailAfterSendBeforeCommit(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -810,7 +754,6 @@ func TestScenario11_FailAfterSendBeforeCommit(t *testing.T) {
 		t.Fatalf("BeginSend failed: %v", err)
 	}
 
-	// Message was sent over wire to WhatsApp
 	_, err = coord.sendWhatsApp(ctx, d)
 	if err != nil {
 		t.Fatalf("sendWhatsApp failed: %v", err)
@@ -820,26 +763,21 @@ func TestScenario11_FailAfterSendBeforeCommit(t *testing.T) {
 	}
 	firstSendID := waPort.sentRequests[0].WhatsAppSendID
 
-	// CRASH before CompleteDelivery is committed:
-	// Lease expires, recovery detects send_started_at_ms != null
 	future := now.Add(500 * time.Millisecond)
 	if err := st.RecoverExpiredLeases(ctx, future); err != nil {
 		t.Fatalf("RecoverExpiredLeases failed: %v", err)
 	}
 
-	// Delivery transitions to "uncertain" to avoid blind resend
 	stored, err := st.Delivery(ctx, d.ID)
 	if err != nil || stored.State != "uncertain" {
 		t.Fatalf("expected state 'uncertain' after crash, got state=%s, err=%v", stored.State, err)
 	}
 
-	// Delivery is NOT claimed again blindly (prevent duplicate send over wire)
 	_, err = st.ClaimDelivery(ctx, future, 10*time.Second)
 	if !errors.Is(err, store.ErrNoWork) {
 		t.Fatalf("expected ErrNoWork to prevent duplicate send, got %v", err)
 	}
 
-	// Deduplication: Echo reservation matches the send ID
 	echo := store.Echo{
 		Platform: domain.WhatsApp,
 		Chat:     chat.WhatsAppJID,
@@ -853,21 +791,17 @@ func TestScenario11_FailAfterSendBeforeCommit(t *testing.T) {
 		t.Fatalf("expected echo reservation match for sendID %s, got %v, err=%v", firstSendID, matched, err)
 	}
 
-	// Verify loop prevention in coordinator: echo event is recognized as bridge-dispatched
 	echoEvent := makeWhatsAppMessageEvent(firstSendID, chat.WhatsAppJID, chat.WhatsAppJID, true, "at least once test")
 	if !coord.isBridgeDispatched(ctx, echoEvent, firstSendID) {
 		t.Fatalf("expected isBridgeDispatched to recognize bridge sendID %s", firstSendID)
 	}
 }
 
-// Scenario 12: Splitting of long message or album, editing caption/primary part, and all-part deletion.
 func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// Step 1: Caption overflow splitting (WhatsApp -> Telegram)
-	// Caption > 1024 runes: should be split into primary (<= 1024) and caption_overflow part.
 	caption := strings.Repeat("A", 1000) + " " + strings.Repeat("B", 100)
 	waMsg := makeWhatsAppMessageEvent("wa-multipart-1", chat.WhatsAppJID, chat.WhatsAppJID, false, caption)
 	waMsg.Metadata = []byte(`{"source":"message","caption":true}`)
@@ -881,7 +815,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("StepDelivery create failed: %v", err)
 	}
 
-	// Verify splitting occurred in Telegram port
 	if len(tgPort.sentRequests) != 2 {
 		t.Fatalf("expected 2 sent requests on Telegram for caption overflow, got %d", len(tgPort.sentRequests))
 	}
@@ -892,12 +825,11 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected overflow text in second part, got: %s", tgPort.sentRequests[1].Content.Text)
 	}
 
-	// Verify parts stored in bridge_part
 	parts, err := st.FindParts(ctx, *waMsg.Target)
 	if err != nil {
 		t.Fatalf("FindParts failed: %v", err)
 	}
-	// Expected: 1 WA part + 2 TG parts
+
 	if len(parts) != 3 {
 		t.Fatalf("expected 3 parts in store, got %d: %+v", len(parts), parts)
 	}
@@ -919,8 +851,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected Telegram caption overflow part with RoleCaptionOverflow and Index 1")
 	}
 
-	// Verify reply mapping: Telegram user replies to the caption overflow part (Index 1)
-	// Outgoing WhatsApp message must resolve its reply to the primary WA part (Index 0).
 	replyMsg := makeTelegramMessageEvent("tg-reply-overflow", -10012345, 42, 10, "replying to overflow")
 	replyMsg.Text.ReplyTo = &tgOverflowPart.Ref
 	if _, err := st.Accept(ctx, replyMsg); err != nil {
@@ -939,8 +869,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected ReplyTo to target primary WhatsApp message ID %s, got: %+v", waMsg.Target.ID, waPort.sentRequests[0].Content.ReplyTo)
 	}
 
-	// Step 2: Editing caption updates caption part, editing text updates primary part
-	// 2a. Edit caption
 	editCaptionEvent := waMsg
 	editCaptionEvent.Key = "wa-multipart-1/edit-caption"
 	editCaptionEvent.Kind = domain.MessageEdit
@@ -964,7 +892,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected caption edit to target overflow part %s, got %s", tgOverflowPart.Ref.ID, tgPort.editedMessages[0].Ref.ID)
 	}
 
-	// 2b. Edit primary part
 	editTextEvent := waMsg
 	editTextEvent.Key = "wa-multipart-1/edit-primary"
 	editTextEvent.Kind = domain.MessageEdit
@@ -988,7 +915,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected primary text edit to target primary part %s, got %s", tgPrimaryPart.Ref.ID, tgPort.editedMessages[1].Ref.ID)
 	}
 
-	// Step 3: Deletion / revoke of all parts: verify that every part recorded in bridge_part is deleted on both platforms
 	revokeEvent := waMsg
 	revokeEvent.Key = "wa-multipart-1/revoke"
 	revokeEvent.Kind = domain.MessageRevoke
@@ -1004,7 +930,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("StepDelivery revoke failed: %v", err)
 	}
 
-	// Verify all Telegram parts were deleted
 	if len(tgPort.deletedMessages) != 2 {
 		t.Fatalf("expected both Telegram parts to be deleted, got %d deletions: %+v", len(tgPort.deletedMessages), tgPort.deletedMessages)
 	}
@@ -1016,7 +941,6 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		t.Fatalf("expected deleted IDs to contain primary (%s) and overflow (%s), got %+v", tgPrimaryPart.Ref.ID, tgOverflowPart.Ref.ID, deletedIDs)
 	}
 
-	// Verify all parts recorded in bridge_part are marked deleted
 	allParts, err := st.FindParts(ctx, *waMsg.Target)
 	if err != nil {
 		t.Fatalf("FindParts after revoke failed: %v", err)
@@ -1027,21 +951,17 @@ func TestScenario12_MultipartSplittingEditingAndAllPartDeletion(t *testing.T) {
 		}
 	}
 
-	// Verify message tombstone in store
 	msgState, err := st.Message(ctx, *waMsg.Target)
 	if err != nil || !msgState.Tombstone {
 		t.Fatalf("expected message to be tombstoned in store, state: %+v, err: %v", msgState, err)
 	}
 }
 
-// Scenario 13: Unsupported media / operation graceful degradation without silent loss.
 func TestScenario13_UnsupportedGracefulDegradation(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 	chat := setupActiveChat(t, coord, st, "15559876543@s.whatsapp.net", -10012345, 10)
 
-	// Case A: WhatsApp sends an unsupported animated sticker
-	// Should degrade gracefully to a fallback notice message on Telegram without silent loss.
 	waSticker := makeWhatsAppMessageEvent("wa-sticker-anim-1", chat.WhatsAppJID, chat.WhatsAppJID, false, "")
 	waSticker.Kind = domain.MessageCreate
 	waSticker.Text = nil
@@ -1056,7 +976,6 @@ func TestScenario13_UnsupportedGracefulDegradation(t *testing.T) {
 		t.Fatalf("StepDelivery sticker failed: %v", err)
 	}
 
-	// Verify message delivered to Telegram topic (no silent loss)
 	if len(tgPort.sentRequests) != 1 {
 		t.Fatalf("expected 1 fallback notice request on Telegram, got %d", len(tgPort.sentRequests))
 	}
@@ -1065,14 +984,11 @@ func TestScenario13_UnsupportedGracefulDegradation(t *testing.T) {
 		t.Fatalf("expected fallback notice mentioning unsupported media/sticker, got: %s", deliveredText)
 	}
 
-	// Verify bridge_part recorded the delivery
 	partsWA, err := st.FindParts(ctx, *waSticker.Target)
 	if err != nil || len(partsWA) == 0 {
 		t.Fatalf("expected parts recorded in store for degraded media, err: %v, parts: %+v", err, partsWA)
 	}
 
-	// Case B: Telegram sends an unknown / unsupported media document to WhatsApp
-	// Should degrade gracefully to a fallback message on WhatsApp without silent loss.
 	tgDoc := makeTelegramMessageEvent("tg-unsupported-doc-1", -10012345, 42, 10, "")
 	tgDoc.Kind = domain.MessageCreate
 	tgDoc.Text = nil
@@ -1087,7 +1003,6 @@ func TestScenario13_UnsupportedGracefulDegradation(t *testing.T) {
 		t.Fatalf("StepDelivery tgDoc failed: %v", err)
 	}
 
-	// Verify message delivered to WhatsApp (no silent loss)
 	if len(waPort.sentRequests) != 1 {
 		t.Fatalf("expected 1 fallback notice request on WhatsApp, got %d", len(waPort.sentRequests))
 	}
@@ -1096,7 +1011,6 @@ func TestScenario13_UnsupportedGracefulDegradation(t *testing.T) {
 		t.Fatalf("expected fallback notice mentioning unsupported media, got: %s", waDeliveredText)
 	}
 
-	// Verify bridge_part recorded the delivery
 	partsTG, err := st.FindParts(ctx, *tgDoc.Target)
 	if err != nil || len(partsTG) == 0 {
 		t.Fatalf("expected parts recorded in store for degraded tg media, err: %v, parts: %+v", err, partsTG)
@@ -1159,7 +1073,6 @@ func TestBidirectionalPhotoSynchronization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. WhatsApp -> Telegram Photo
 	waPhotoEv := makeWhatsAppMessageEvent("wa-photo-1", chatJID, "15550000002@s.whatsapp.net", false, "Photo from WhatsApp")
 	waPhotoEv.Metadata = []byte(`{"source":"photo"}`)
 	waPhotoEv.Raw = []byte(`raw-photo-envelope`)
@@ -1184,7 +1097,6 @@ func TestBidirectionalPhotoSynchronization(t *testing.T) {
 		t.Fatalf("expected photo data 'fake-downloaded-media', got %s", string(lastTGPhoto.Data))
 	}
 
-	// 2. Telegram -> WhatsApp Photo
 	rawTGPhoto := fmt.Sprintf(`{"update_id":902,"message":{"message_id":444,"message_thread_id":%d,"date":1700000100,"from":{"id":42},"chat":{"id":%d},"caption":"Photo from TG","photo":[{"file_id":"file-small","file_unique_id":"u1","width":100,"height":100},{"file_id":"file-large","file_unique_id":"u2","width":800,"height":800}]}}`, topic.ThreadID, coord.cfg.Telegram.ChatID)
 	tgPhotoEv, err := telegram.Normalize(coord.cfg.Telegram, json.RawMessage(rawTGPhoto), "epoch1")
 	if err != nil {
@@ -1234,26 +1146,21 @@ func TestTelegramToWhatsAppDeliveryRetriesWhileWhatsAppDisconnected(t *testing.T
 		t.Fatalf("StepInbox failed: %v", err)
 	}
 
-	// Set retry base to 50ms for test
 	coord.cfg.Runtime.RetryBase = 50 * time.Millisecond
 
-	// Disconnect WhatsApp
 	waPort.mu.Lock()
 	waPort.disconnected = true
 	waPort.mu.Unlock()
 
-	// StepDelivery should fail gracefully with not_connected and keep delivery pending
 	err = coord.StepDelivery(ctx)
 	if err == nil {
 		t.Fatal("expected error from StepDelivery when WhatsApp is disconnected")
 	}
 
-	// Reconnect WhatsApp and advance time past retry delay
 	waPort.mu.Lock()
 	waPort.disconnected = false
 	waPort.mu.Unlock()
 
-	// After retry delay, StepDelivery should succeed
 	time.Sleep(80 * time.Millisecond)
 	if err := coord.StepDelivery(ctx); err != nil {
 		t.Fatalf("expected StepDelivery to succeed after reconnect, got: %v", err)

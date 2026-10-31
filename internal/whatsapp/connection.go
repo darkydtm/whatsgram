@@ -137,9 +137,6 @@ func (c *Client) handle(ctx context.Context, sink domain.EventSink, event any, s
 	return true
 }
 
-// admissionCode keeps a store rejection distinguishable from a generic storage
-// failure in the operator log. Every branch returns a fixed string: the store
-// error is not formatted into the code, so no payload or stanza detail can leak.
 func admissionCode(err error) string {
 	switch {
 	case errors.Is(err, store.ErrConflict):

@@ -32,10 +32,7 @@ type Options struct {
 	ReconnectBase      time.Duration
 	ReconnectMax       time.Duration
 	MaxConnectAttempts int
-	// HistoryPolicy decides whether a history sync becomes bridge events. The
-	// WHATSAPP_HISTORY_POLICY setting was parsed and validated and then read
-	// nowhere, so a deployment that asked for "none" imported history anyway. An
-	// empty value keeps the previous behaviour, which tests rely on.
+
 	HistoryPolicy string
 }
 
@@ -503,15 +500,10 @@ func (c *Client) GetAvatar(ctx context.Context, jidStr string) ([]byte, error) {
 	return data, nil
 }
 
-// textCapabilities describes what the bridge can still do to a message it sent as
-// text. EditOwnText only rebuilds a text body, so a media part must not advertise
-// CanEditText or the coordinator would plan an edit the adapter cannot perform.
 func textCapabilities() uint64 {
 	return domain.CanEditText | domain.CanRevoke | domain.CanReact
 }
 
-// mediaCapabilities describes a photo or media part. WhatsApp has no caption-edit
-// call in this adapter, so a caption revision has to go out as a new message.
 func mediaCapabilities() uint64 {
 	return domain.CanRevoke | domain.CanReact
 }
@@ -582,9 +574,7 @@ func (c *Client) DownloadMedia(ctx context.Context, rawEnvelopeBytes []byte) (do
 	if body == nil || c.network == nil {
 		return domain.DownloadedMedia{}, adapterError(domain.Permanent, "invalid_target")
 	}
-	// The sender's declared mime type and filename live on the message body. They are
-	// what the receiving platform needs to render the file as what it is; guessing an
-	// extension from a kind turned every document into "file.bin".
+
 	var (
 		meta    domain.DownloadedMedia
 		payload whatsmeow.DownloadableMessage
@@ -662,13 +652,11 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: sendResp.Timestamp}, nil
 }
 
-// SendMedia uploads any media kind WhatsApp accepts and sends it to the chat.
 func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest) (domain.SendResult, error) {
 	if request.OperationKey == "" || !validID(request.WhatsAppSendID) || len(request.Data) == 0 || !request.Media.Kind.Valid() {
 		return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 	}
-	// The Bot API caps an upload at 50 MiB. A file that passed that gate must not
-	// then be rejected by WhatsApp as an opaque transport error: say it is too big.
+
 	if int64(len(request.Data)) > 50*1024*1024 {
 		return domain.SendResult{}, adapterError(domain.Permanent, "media_too_large")
 	}

@@ -7,15 +7,10 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A policy rejection used to complete the inbox row without telling anyone, so a
-// message the operator typed into a topic disappeared with no trace and no reply.
 func TestPolicyRejectTellsTheSender(t *testing.T) {
 	coord, st, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 
-	// An allowlisted operator in the meta group, but the text is not a command
-	// and the chat is not bound, so routing - not policy - is what stops it. Use a
-	// non-allowlisted actor to exercise the policy branch instead.
 	event := makeTelegramMessageEvent("30", coord.cfg.Telegram.ChatID, 999, 7, "hello")
 	if _, err := st.Accept(ctx, event); err != nil {
 		t.Fatalf("accept: %v", err)
@@ -42,8 +37,6 @@ func TestPolicyRejectTellsTheSender(t *testing.T) {
 	}
 }
 
-// A message posted in the forum's General topic has no message_thread_id, so the
-// notice must not be suppressed by the old "thread must be positive" guard.
 func TestUnroutableNoticeReachesGeneralTopic(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

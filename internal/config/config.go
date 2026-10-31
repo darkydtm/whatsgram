@@ -13,10 +13,7 @@ type Config struct {
 type Telegram struct {
 	Token  Secret `json:"-"`
 	ChatID int64
-	// OwnerUserID is the account owner: the one identity allowed to pair the
-	// WhatsApp device, react as the bridge, rename chats and set timers. It is
-	// explicit because deriving the owner from the allowlist means picking the
-	// smallest numeric ID, which is an accident of how Telegram assigned IDs.
+
 	OwnerUserID    int64
 	AllowedUserIDs []int64
 	Endpoint       string

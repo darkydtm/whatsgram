@@ -15,7 +15,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/telegram"
 )
 
-// fakeTranscoder stands in for the ffmpeg pipeline without running ffmpeg.
 type fakeTranscoder struct {
 	voiceCalls int
 	videoCalls int
@@ -63,8 +62,6 @@ func (f *fakeTranscoder) ProcessVideo(ctx context.Context, src io.Reader, size i
 	return f.result()
 }
 
-// A Telegram voice note must be converted before it reaches WhatsApp: both sides
-// use OGG Opus for push-to-talk, but not the same container framing.
 func TestTelegramVoiceIsTranscodedBeforeWhatsApp(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	transcoder := &fakeTranscoder{kind: media.KindVoice, payload: []byte("converted-ptt")}
@@ -84,8 +81,6 @@ func TestTelegramVoiceIsTranscodedBeforeWhatsApp(t *testing.T) {
 	}
 }
 
-// A missing or failing ffmpeg must degrade the message, never drop it: the original
-// bytes still carry the audio.
 func TestFailedTranscodeStillDeliversOriginal(t *testing.T) {
 	coord, st, _, waPort, _ := setupTestEnvironment(t)
 	transcoder := &fakeTranscoder{failWith: errors.New("ffmpeg missing")}
@@ -105,8 +100,6 @@ func TestFailedTranscodeStillDeliversOriginal(t *testing.T) {
 	}
 }
 
-// boundVoiceDelivery normalizes a real Bot API voice update, plans it and returns
-// the queued delivery ready to hand to sendWhatsApp.
 func boundVoiceDelivery(t *testing.T, coord *Coordinator, st *store.Store, ctx context.Context) domain.Delivery {
 	t.Helper()
 	const jid = "15550001111@s.whatsapp.net"

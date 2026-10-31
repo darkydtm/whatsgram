@@ -9,10 +9,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// An edit must never overtake its create. applySource refuses to plan an edit whose
-// target part does not exist yet, which is the structural guarantee the rewritten
-// ClaimDelivery anti-join relies on: that join only ever has to order rows whose
-// message already exists.
 func TestEditCannotBePlannedBeforeItsCreateLands(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
@@ -38,9 +34,6 @@ func TestEditCannotBePlannedBeforeItsCreateLands(t *testing.T) {
 	}
 }
 
-// Once the create has been delivered, its part exists and an edit for the same
-// message is both plannable and claimable - the anti-join rewrite must not have
-// closed that path.
 func TestEditBecomesClaimableAfterCreateDelivers(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
@@ -75,15 +68,13 @@ func TestEditBecomesClaimableAfterCreateDelivers(t *testing.T) {
 	edit.Target = &part.Ref
 	edit.Actor = "me@s.whatsapp.net"
 	edit.Raw = []byte("synthetic-edit")
-	// A real edit carries a later revision; an equal or older one is deliberately
-	// suppressed as stale by applySource.
+
 	edit.Version.Order = create.Version.Order + 1
 	edit.Version.Digest = "digest-edit"
 	edit, editToken := leaseEvent(t, s, edit, now)
 	editDelivery := probeIntent(chat, edit, "op-edit")
 	editDelivery.Kind = string(domain.MessageEdit)
-	// The delivery must carry the same version as its event, and an edit delivery
-	// requires the part it modifies - insertDelivery rejects a targetless edit.
+
 	editDelivery.ExpectedVersion = edit.Version
 	editDelivery.Target = &part.Ref
 	if err := s.PlanEvent(ctx, edit, editToken, []domain.Delivery{editDelivery}, now); err != nil {

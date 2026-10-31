@@ -7,9 +7,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// Telegram rejects a caption on a sticker. Attaching one makes the send fail and
-// the delivery retry that failure forever, so the sticker must go out bare and its
-// text must still reach the user as a follow-up.
 func TestStickerIsSentWithoutCaptionAndTextFollows(t *testing.T) {
 	coord, _, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

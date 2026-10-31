@@ -101,10 +101,7 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 	}
 
 	if len(completion.Result.Parts) == 0 && delivery.Kind == "message.create" {
-		// The adapter returned no parts, so nothing confirms the message reached
-		// the platform. Recording a fabricated part here marked undelivered
-		// messages as delivered and editable; treat it as uncertain instead, which
-		// is exactly the state the recovery commands exist to resolve.
+
 		return c.handleDeliveryError(ctx, delivery, domain.AdapterError{Class: domain.Uncertain, Code: "no_parts", MayHaveApplied: true}, true, now)
 	}
 
@@ -116,25 +113,20 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 	return nil
 }
 
-// sendTelegramMedia forwards WhatsApp media to Telegram. It returns handled=false
-// when the delivery carries no media, so the caller falls through to the text
-// path. A download failure that still has text is not fatal: the caption is sent
-// as a message with an explicit notice instead of silently dropping the message.
 func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Delivery, topic domain.TopicRef, content *domain.TextContent) (domain.SendResult, error, bool) {
 	if delivery.Platform != domain.Telegram {
 		return domain.SendResult{}, nil, false
 	}
 	mediaRef := delivery.Media
 	if mediaRef == nil {
-		// Deliveries planned before the contract carried media, and still sitting
-		// in a production outbox, only marked a photo in the operation key.
+
 		if !strings.Contains(delivery.OperationKey, ":photo") {
 			return domain.SendResult{}, nil, false
 		}
 		mediaRef = &domain.MediaRef{Kind: domain.MediaPhoto, MimeType: "image/jpeg"}
 	}
 	if len(delivery.RawPayload) == 0 {
-		// No envelope to download from: fall back to text, never drop.
+
 		if strings.TrimSpace(content.Text) == "" {
 			content.Text = fmt.Sprintf("[Media unavailable: %s]", mediaRef.Kind)
 		}
@@ -148,15 +140,11 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 		}
 		return domain.SendResult{}, nil, false
 	}
-	// Carry what the sender declared: without it the upload is named after a guessed
-	// extension and every document arrives as "file.bin".
+
 	if mediaRef.MimeType == "" && downloaded.MimeType != "" {
 		mediaRef = &domain.MediaRef{Kind: mediaRef.Kind, MimeType: downloaded.MimeType, FileName: downloaded.FileName, Bytes: mediaRef.Bytes}
 	}
-	// WhatsApp voice notes are OGG Opus but not in the framing Telegram accepts,
-	// so convert before upload. A failed conversion must not drop the message: the
-	// original bytes still carry the audio, just in a container Telegram renders
-	// as a file.
+
 	var cleanup func() error
 	if mediaRef.Kind == domain.MediaVoice && c.options.Transcoder != nil {
 		if converted, convErr := c.options.Transcoder.ProcessVoiceWAToTG(ctx, bytes.NewReader(data), int64(len(data))); convErr == nil {
@@ -166,8 +154,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 			}
 			cleanup = converted.Cleanup
 		} else {
-			// The bytes still carry the audio, so the message is delivered, but a
-			// silent fallback made an uninstalled ffmpeg look like a working setup.
+
 			var conv *media.ConversionError
 			if errors.As(convErr, &conv) {
 				c.warn("voice conversion failed, sending the source container", "reason", conv.Reason, "transient", conv.Transient, "error", convErr)
@@ -184,9 +171,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 	var overflow string
 	if media.UTF16Length(caption) > media.TelegramCaptionLimit {
 		primary, rest := media.SplitCaption(caption, media.TelegramCaptionLimit)
-		// Entities are UTF-16 spans into the original caption. After truncation a
-		// span can fall outside the part, which the adapter rejects as invalid, so
-		// keep only the spans that still fit and are rebased onto the new caption.
+
 		captionEntities = trimEntities(captionEntities, 0, media.UTF16Length(primary))
 		caption, overflow = primary, rest
 	}
@@ -204,9 +189,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 		out := *mediaRef
 		out.Caption = caption
 		if mediaRef.Kind == domain.MediaSticker {
-			// Telegram rejects a caption on a sticker: the API fails the whole send
-			// and the delivery would retry that failure forever. The sticker text
-			// becomes a follow-up message instead of being attached to it.
+
 			if overflow != "" {
 				caption += overflow
 				overflow = ""
@@ -228,9 +211,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 		return res, err, true
 	}
 	if overflow != "" {
-		// The caption did not fit on the media message. Send the remainder as text
-		// parts now instead of dropping it: the caller returns as soon as media is
-		// handled and would never deliver an overflow left pending.
+
 		extra, err := c.sendTelegramTextParts(ctx, delivery, topic, overflow, domain.RoleCaptionOverflow)
 		if err != nil {
 			return res, err, true
@@ -240,8 +221,6 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 	return res, nil, true
 }
 
-// trimEntities keeps the entities fully inside a UTF-16 span of a part and rebases
-// their offsets onto it.
 func trimEntities(entities []domain.TextEntity, start, length int) []domain.TextEntity {
 	if len(entities) == 0 || length <= 0 {
 		return nil
@@ -266,8 +245,6 @@ func trimEntities(entities []domain.TextEntity, start, length int) []domain.Text
 	return out
 }
 
-// sendTelegramTextParts splits text to the Telegram limit and sends each chunk,
-// returning the delivered parts so the caller can complete the delivery once.
 func (c *Coordinator) sendTelegramTextParts(ctx context.Context, delivery domain.Delivery, topic domain.TopicRef, text string, role string) ([]domain.DeliveredPart, error) {
 	chunks := media.SplitText(text, media.TelegramTextLimit)
 	parts := make([]domain.DeliveredPart, 0, len(chunks))
@@ -322,8 +299,6 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 			limit = media.TelegramCaptionLimit
 		}
 
-		// Telegram counts UTF-16 code units. Measuring runes let an emoji-heavy
-		// message look half its real length and pass local validation.
 		if media.UTF16Length(content.Text) > limit {
 			var chunks []string
 			var roles []string
@@ -352,9 +327,6 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 				}
 			}
 
-			// Entities are offsets into the original text. Reusing the full list on
-			// the first chunk pointed past its end, which Telegram rejects, so bound
-			// them to the chunk that actually carries them.
 			var allParts []domain.DeliveredPart
 			for i, chunk := range chunks {
 				req := domain.SendTextRequest{
@@ -443,7 +415,6 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 			}
 		}
 
-		// Fallback notice when Telegram representation cannot be edited
 		noticeText := fmt.Sprintf("✏️ Message edited: %s", content.Text)
 		req := domain.SendTextRequest{
 			OperationKey:  delivery.OperationKey,
@@ -506,7 +477,6 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 			}
 		}
 
-		// If deletion fails (too old or rights lost): post notification "🗑 Message revoked by sender"
 		req := domain.SendTextRequest{
 			OperationKey:  delivery.OperationKey,
 			TelegramTopic: topic,
@@ -547,10 +517,6 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 	}
 }
 
-// transcodeForWhatsApp converts a Telegram media payload into the container
-// WhatsApp expects. ok=false means the conversion did not produce usable bytes and
-// the caller should send the original payload: a codec mismatch degrades the
-// message, it does not drop it.
 func (c *Coordinator) transcodeForWhatsApp(ctx context.Context, ref domain.MediaRef, data []byte) ([]byte, domain.MediaRef, bool) {
 	if c.options.Transcoder == nil {
 		return data, ref, false
@@ -565,17 +531,13 @@ func (c *Coordinator) transcodeForWhatsApp(ctx context.Context, ref domain.Media
 	case domain.MediaVideo:
 		converted, err = c.options.Transcoder.ProcessVideo(ctx, bytes.NewReader(data), int64(len(data)), false)
 	case domain.MediaAnimation:
-		// A round video note is the only Telegram animation shape WhatsApp renders
-		// natively; the rest stay MP4 documents, which is what ProcessVideo emits.
+
 		converted, err = c.options.Transcoder.ProcessVideo(ctx, bytes.NewReader(data), int64(len(data)), true)
 	default:
 		return data, ref, false
 	}
 	if err != nil || converted == nil {
-		// Fall back to the original bytes, but say why. A silent fallback hid an
-		// uninstalled ffmpeg and a full disk behind the same outcome, and a
-		// conversion error reached the retry classifier as a plain error, which it
-		// treats as permanent: a timeout dead-lettered the message.
+
 		var conv *media.ConversionError
 		if errors.As(err, &conv) {
 			c.warn("media conversion failed, sending the source bytes", "kind", ref.Kind, "reason", conv.Reason, "transient", conv.Transient, "error", err)
@@ -610,8 +572,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 
 		isPhoto := delivery.Media != nil && delivery.Media.Kind == domain.MediaPhoto
 		if media := delivery.Media; media != nil && media.Kind != domain.MediaPhoto && len(delivery.RawPayload) > 0 {
-			// Non-photo WhatsApp media goes out through SendMedia, which every
-			// adapter implements. Photo keeps its own path for captions.
+
 			var meta struct {
 				FileID string `json:"file_id"`
 			}
@@ -620,8 +581,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 				if err == nil && len(fileBytes) > 0 {
 					fileBytes, mediaOut, ok := c.transcodeForWhatsApp(ctx, *media, fileBytes)
 					if !ok {
-						// The original bytes are still deliverable; only the format
-						// conversion failed, so send them as they are.
+
 						mediaOut = *media
 					}
 					sendID := delivery.WhatsAppSendID
@@ -664,10 +624,6 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 			}
 		}
 
-		// WhatsApp counts UTF-16 units, not runes, so an emoji-heavy message was
-		// measured at half its real size and reached the platform oversized. The cap
-		// is local, because the real maximum is unresolved; it exists to bound a
-		// single send, not to mirror a documented number.
 		if media.UTF16Length(content.Text) > media.WhatsAppTextCap {
 			chunks := media.SplitText(content.Text, media.WhatsAppTextCap)
 			var allParts []domain.DeliveredPart
@@ -884,10 +840,7 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 		if err := c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now); err != nil {
 			return err
 		}
-		// A retryable failure keeps its own retry path and stays quiet, which is what
-		// a saturated platform looks like from here. An ambiguous or permanent one
-		// leaves a terminal row that blocks every later delivery of the same message,
-		// so the chat dies unless the operator is told.
+
 		if !retryable(adapterErr) {
 			c.notifyStuck(ctx, d, "uncertain", adapterErr)
 		}
@@ -912,9 +865,6 @@ func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery
 	return c.store.FailDelivery(ctx, d.ID, d.LeaseToken, decision, now)
 }
 
-// notifyStuck tells the chat that a delivery needs an operator. It is deliberately
-// best-effort: the row is already recorded, and failing to send the notice must not
-// turn a stuck message into a failed runner.
 func (c *Coordinator) notifyStuck(ctx context.Context, d domain.Delivery, state string, adapterErr domain.AdapterError) {
 	var chat store.Chat
 	var err error
@@ -922,8 +872,7 @@ func (c *Coordinator) notifyStuck(ctx context.Context, d domain.Delivery, state 
 		chat, err = c.store.Chat(ctx, d.EchoActor)
 	}
 	if err != nil || chat.Topic == nil {
-		// Chat-scoped rows and ids that are not a WhatsApp jid need the row by its
-		// internal id: ChatByTopic refuses a zero thread id.
+
 		chat, err = c.store.ChatByID(ctx, d.ChatID)
 	}
 	if err != nil || chat.Topic == nil {
@@ -944,10 +893,6 @@ func (c *Coordinator) notifyStuck(ctx context.Context, d domain.Delivery, state 
 	}
 }
 
-// retryable reports whether an adapter failure is worth another attempt. It reads
-// EffectiveClass, not Class: a zero-value AdapterError has an empty Class and the
-// retry logic must treat it the same way Error() renders it, as permanent, instead
-// of silently falling through a comparison that never matched.
 func retryable(e domain.AdapterError) bool {
 	switch e.EffectiveClass() {
 	case domain.Transient, domain.RateLimited:

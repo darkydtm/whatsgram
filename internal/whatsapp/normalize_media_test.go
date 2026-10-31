@@ -10,9 +10,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Every media body WhatsApp can deliver must normalize into a claimable event
-// that carries a MediaRef, otherwise the bridge silently flattens it to a text
-// placeholder and the media never reaches Telegram.
 func TestNormalizeAllMediaBodies(t *testing.T) {
 	c, err := New(context.Background(), deviceFixture(t, true), Options{})
 	if err != nil {

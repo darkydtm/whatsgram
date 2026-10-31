@@ -40,7 +40,7 @@ func (c *Coordinator) EnsureTopic(ctx context.Context, waJID string, titleHint s
 		if contactMeta.Name != "" {
 			title = contactMeta.Name
 		} else if title != "" && title != waJID && !strings.Contains(title, "@") {
-			// Title already provided as non-JID hint
+
 		} else if contactMeta.Phone != "" {
 			title = contactMeta.Phone
 		}

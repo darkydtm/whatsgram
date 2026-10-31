@@ -12,17 +12,14 @@ import (
 	"sync"
 )
 
-// Pipeline manages media processing, transcoding, and guaranteed temp file cleanup.
 type Pipeline struct {
 	scratchDir string
 	ffmpeg     *FFmpeg
-	// slots bounds concurrent transcode jobs. ffmpeg is CPU bound and each job can
-	// run for a minute, so an unbounded fan-out stalls every other delivery.
+
 	slots chan struct{}
 	mu    sync.Mutex
 }
 
-// NewPipeline initializes a new Pipeline.
 func NewPipeline(scratchDir string, ffmpeg *FFmpeg) (*Pipeline, error) {
 	if scratchDir == "" {
 		scratchDir = filepath.Join(os.TempDir(), "whatsgram-spool")
@@ -39,8 +36,6 @@ func NewPipeline(scratchDir string, ffmpeg *FFmpeg) (*Pipeline, error) {
 	}, nil
 }
 
-// WithWorkers sets how many conversions may run at once. A value below one keeps
-// the previous unbounded behaviour, which is what tests rely on.
 func (p *Pipeline) WithWorkers(n int) *Pipeline {
 	if n > 0 {
 		p.slots = make(chan struct{}, n)
@@ -48,7 +43,6 @@ func (p *Pipeline) WithWorkers(n int) *Pipeline {
 	return p
 }
 
-// acquire waits for a conversion slot and returns its release function.
 func (p *Pipeline) acquire(ctx context.Context) (func(), error) {
 	if p.slots == nil {
 		return func() {}, nil
@@ -61,12 +55,10 @@ func (p *Pipeline) acquire(ctx context.Context) (func(), error) {
 	}
 }
 
-// ScratchDir returns the root scratch directory.
 func (p *Pipeline) ScratchDir() string {
 	return p.scratchDir
 }
 
-// TempFile creates a temporary file in the scratch spool directory with guaranteed cleanup.
 func (p *Pipeline) TempFile(prefix, ext string) (*os.File, func(), error) {
 	randomBytes := make([]byte, 12)
 	if _, err := rand.Read(randomBytes); err != nil {
@@ -90,7 +82,6 @@ func (p *Pipeline) TempFile(prefix, ext string) (*os.File, func(), error) {
 	return f, cleanup, nil
 }
 
-// WriteToTemp streams an io.Reader into a temporary scratch file, verifying byte limit.
 func (p *Pipeline) WriteToTemp(r io.Reader, maxBytes int64, prefix, ext string) (string, func(), error) {
 	f, cleanup, err := p.TempFile(prefix, ext)
 	if err != nil {
@@ -114,7 +105,6 @@ func (p *Pipeline) WriteToTemp(r io.Reader, maxBytes int64, prefix, ext string) 
 	return f.Name(), cleanup, nil
 }
 
-// ProcessVoiceWAToTG converts a WhatsApp Opus audio/ogg into Telegram voice format (OGG Opus).
 func (p *Pipeline) ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size int64) (*MediaFile, error) {
 	release, err := p.acquire(ctx)
 	if err != nil {
@@ -167,7 +157,6 @@ func (p *Pipeline) ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size i
 	}, nil
 }
 
-// ProcessVoiceTGToWA converts Telegram voice/audio into WhatsApp PTT format (OGG Opus mono 48kHz).
 func (p *Pipeline) ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size int64) (*MediaFile, error) {
 	release, err := p.acquire(ctx)
 	if err != nil {
@@ -220,7 +209,6 @@ func (p *Pipeline) ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size i
 	}, nil
 }
 
-// ProcessVideo transcodes video to standard MP4 H.264/AAC. If isVideoNote is true, converts to round 1:1 format.
 func (p *Pipeline) ProcessVideo(ctx context.Context, src io.Reader, size int64, isVideoNote bool) (*MediaFile, error) {
 	release, err := p.acquire(ctx)
 	if err != nil {
@@ -284,11 +272,8 @@ func (p *Pipeline) ProcessVideo(ctx context.Context, src io.Reader, size int64, 
 	}, nil
 }
 
-// ProcessPhoto accepts JPEG/PNG images within bounds with guaranteed cleanup.
 func (p *Pipeline) ProcessPhoto(ctx context.Context, src io.Reader, filename, mimeType string, size int64) (*MediaFile, error) {
-	// sendPhoto has a lower ceiling than a general file upload: Telegram documents
-	// 10 MB for photos and 50 MB for everything else, and a larger image sent as a
-	// photo is refused at the API rather than downgraded.
+
 	if size > MaxTelegramPhotoSize {
 		return nil, ErrFileTooLarge
 	}
@@ -322,7 +307,6 @@ func (p *Pipeline) ProcessPhoto(ctx context.Context, src io.Reader, filename, mi
 	}, nil
 }
 
-// ProcessDocument performs pass-through validation for generic documents.
 func (p *Pipeline) ProcessDocument(ctx context.Context, filename string, mimeType string, size int64) (DocumentInfo, error) {
 	if size > MaxWhatsAppDocumentSize {
 		return DocumentInfo{}, ErrFileTooLarge

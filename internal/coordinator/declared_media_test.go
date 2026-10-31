@@ -7,9 +7,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A document arrives with a mime type and a filename the sender chose. The port used
-// to return bare bytes, so the upload was named "file" plus an extension guessed from
-// the media kind and every document reached the topic as "file.bin".
 func TestDownloadedMediaKeepsItsDeclaredNameAndType(t *testing.T) {
 	coord, _, tgPort, waPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()

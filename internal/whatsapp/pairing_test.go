@@ -99,10 +99,10 @@ func TestValidPhone(t *testing.T) {
 		valid bool
 	}{
 		{"", false},
-		{"123456", false},           // too short (< 7)
-		{"1234567890123456", false}, // too long (> 15)
-		{"012345678", false},        // starts with 0
-		{"12345abc89", false},       // non-digit
+		{"123456", false},
+		{"1234567890123456", false},
+		{"012345678", false},
+		{"12345abc89", false},
 		{"15551234567", true},
 		{"79991234567", true},
 	}

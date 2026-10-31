@@ -35,8 +35,6 @@ func probeIntent(chat Chat, e domain.Event, key string) domain.Delivery {
 	}
 }
 
-// A quarantined row is terminal, so it must never consume the inbox quota in a
-// way that stops valid traffic.
 func TestQuarantinedRowsDoNotWedgeAdmission(t *testing.T) {
 	ctx := context.Background()
 	s := cappedStore(t, 3, 100)
@@ -66,7 +64,6 @@ func TestQuarantinedRowsDoNotWedgeAdmission(t *testing.T) {
 	}
 }
 
-// Real pending pressure must still be refused rather than silently dropped.
 func TestPendingPressureStillSaturates(t *testing.T) {
 	ctx := context.Background()
 	s := cappedStore(t, 2, 100)
@@ -80,7 +77,6 @@ func TestPendingPressureStillSaturates(t *testing.T) {
 	}
 }
 
-// Terminal outbox states must not consume the global outbox quota.
 func TestStuckOutboxRowsDoNotWedgePlanning(t *testing.T) {
 	ctx := context.Background()
 	s := cappedStore(t, 100, 2)
@@ -120,7 +116,6 @@ func TestStuckOutboxRowsDoNotWedgePlanning(t *testing.T) {
 	}
 }
 
-// A blocked chat-level row must not silence every later message of that chat.
 func TestBlockedChatLevelRowDoesNotStarveChat(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)

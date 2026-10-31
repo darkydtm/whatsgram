@@ -9,14 +9,11 @@ import (
 	"time"
 )
 
-// A media duration is attacker-controlled. Without an output cap, a voice note
-// claiming hours of audio keeps a worker busy for that whole time: the process
-// timeout is per job, not per second of input.
 func TestFFmpegCapsOutputDuration(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "argv")
 	script := filepath.Join(dir, "fake-ffmpeg")
-	// Record the arguments so the test can assert on them without running ffmpeg.
+
 	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + log + "\nexit 0\n"
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
@@ -42,15 +39,12 @@ func TestFFmpegCapsOutputDuration(t *testing.T) {
 	if !capped {
 		t.Fatalf("duration cap missing from ffmpeg args: %v", args)
 	}
-	// The cap must precede the destination, otherwise ffmpeg reads it as an input
-	// option and the output stays unbounded.
+
 	if args[len(args)-1] != "out.ogg" {
 		t.Fatalf("destination is not last: %v", args)
 	}
 }
 
-// Workers bounds concurrent conversions. The configured value used to be validated
-// and then ignored, so every delivery could start its own transcode.
 func TestWorkersBoundConcurrentConversions(t *testing.T) {
 	pipe, err := NewPipeline(t.TempDir(), nil)
 	if err != nil {

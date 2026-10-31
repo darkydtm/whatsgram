@@ -19,14 +19,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// A message can be delivered twice: live over the stream and again inside a
-// history sync. Dedupe keys both deliveries to one inbox row, and the row is only
-// accepted twice when the stored bytes are identical. They were not - the history
-// path added a partial flag, the live stanza carried the LID/PN alternate address,
-// and the two disagreed on whether the sender JID keeps its device suffix - so
-// the replay failed as a conflict, the handler returned failure, and WhatsApp kept
-// redelivering. On the wire that is a burst of admission diagnostics after every
-// reconnect.
 func sameMessageDeliveries(t *testing.T, c *Client, chat, liveSender, historySender types.JID, id string, second int64, text string) (domain.Event, domain.Event) {
 	t.Helper()
 	ctx := context.Background()
@@ -104,7 +96,6 @@ func TestHistoryReplayIgnoresDeviceSuffixOnSender(t *testing.T) {
 	c.network = &fakeNetwork{Client: c.client, connected: true}
 	chat := types.NewJID("120020", types.GroupServer)
 
-	// A live stanza names the sending device; a history entry cannot.
 	live, history := sameMessageDeliveries(t, c, chat, types.NewADJID("15550000030", 0, 12), types.NewJID("15550000030", types.DefaultUserServer), "DEV-1", 5000, "dev")
 	first, second, err := admitTwice(t, live, history)
 	if err != nil || second.Inserted || second.InboxID != first.InboxID {
@@ -120,7 +111,6 @@ func TestHistoryReplayIgnoresAlternateAddress(t *testing.T) {
 	c.network = &fakeNetwork{Client: c.client, connected: true}
 	chat := types.NewJID("120010", types.GroupServer)
 
-	// The live stanza carries the LID/PN pair; ParseWebMessage has no equivalent.
 	live, history := sameMessageDeliveries(t, c, chat, types.NewJID("15550000020", types.HiddenUserServer), types.NewJID("15550000020", types.HiddenUserServer), "SAME-1", 4000, "same")
 	if string(live.Raw) != string(history.Raw) || string(live.Metadata) != string(history.Metadata) {
 		t.Fatalf("both paths must store identical bytes\nlive:    %s %s\nhistory: %s %s", live.Raw, live.Metadata, history.Raw, history.Metadata)
@@ -134,8 +124,6 @@ func TestHistoryReplayIgnoresAlternateAddress(t *testing.T) {
 	}
 }
 
-// The operator only sees the diagnostic code, so a store rejection must be
-// distinguishable from any other admission failure without printing the error.
 func TestAdmissionDiagnosticNamesTheStoreRejection(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

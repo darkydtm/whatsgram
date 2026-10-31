@@ -73,9 +73,6 @@ func (a *AdminExecutor) handleStatus(ctx context.Context, in admin.Input) error 
 		"Pending deliveries: %d\n",
 		version, activeChats, pendingDeliveries)
 
-	// Uncertain and blocked rows are terminal until an operator resolves them. A
-	// silent count of zero is not enough: report them, and name the commands that
-	// clear them, or the queue looks healthy while messages sit unclaimable.
 	if stuck, err := a.coord.store.StuckDeliveries(ctx, 5); err == nil && len(stuck) > 0 {
 		msg += fmt.Sprintf("Stuck deliveries: %d\n", len(stuck))
 		for _, st := range stuck {
@@ -87,9 +84,7 @@ func (a *AdminExecutor) handleStatus(ctx context.Context, in admin.Input) error 
 }
 
 func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
-	// Pairing links a device to the WhatsApp account the bridge is logged into.
-	// Any operator who could run this could take the account over, so it is an
-	// account action and belongs to the driver, not to every operator.
+
 	if !a.coord.policy.CanDriveAccount(in.UserID) {
 		return a.coord.reply(ctx, in, "Permission denied: only the account driver can pair the WhatsApp device.")
 	}
@@ -102,8 +97,7 @@ func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand,
 		if err != nil {
 			return a.coord.reply(ctx, in, "Failed to initiate phone code pairing.")
 		}
-		// A pairing secret is a credential. It must never be published into the
-		// shared meta group, where every member could link their own device.
+
 		msg := fmt.Sprintf("WhatsApp Pairing Code: %s\nExpires at: %s", notice.Secret.Reveal(), notice.ExpiresAt.UTC().Format(time.RFC3339))
 		return a.coord.replyPrivate(ctx, in, msg)
 	}
@@ -113,10 +107,6 @@ func (a *AdminExecutor) handlePair(ctx context.Context, cmd admin.ParsedCommand,
 		return a.coord.reply(ctx, in, "Failed to initiate QR pairing.")
 	}
 
-	// Do not block the single inbox handler waiting for a QR notice: while it
-	// waits, every inbound WhatsApp event queues and a wait longer than the lease
-	// lets the same item be reclaimed and processed twice. Answer at once and post
-	// the code when it arrives.
 	go func() {
 		select {
 		case notice, ok := <-qrChan:
@@ -173,10 +163,7 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 		}
 
 		if synced > 0 {
-			// Rate-limit topic creation without sleeping inside the inbox handler:
-			// the handler is the only path that drains inbound WhatsApp events, so a
-			// sleep here stalls delivery. Check the deadline and move on; Telegram's
-			// own limiter enforces the spacing on the wire.
+
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -193,11 +180,7 @@ func (a *AdminExecutor) handleSync(ctx context.Context, in admin.Input) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Retry without sleeping: this runs inside the single inbox handler,
-			// which is the only path that drains inbound WhatsApp events, so a wait
-			// here stalls every other delivery. The Telegram limiter already spaces
-			// the calls on the wire; what this loop adds is a second and third
-			// attempt for a chat that failed on a transient error.
+
 			var ae domain.AdapterError
 			if !errors.As(ensureErr, &ae) || ae.EffectiveClass() != domain.RateLimited && ae.EffectiveClass() != domain.Transient {
 				break
@@ -273,8 +256,7 @@ func (a *AdminExecutor) handlePin(ctx context.Context, cmd admin.ParsedCommand, 
 	if !a.coord.policy.CanMutateOriginal(in.UserID, originAuthorID, isDriver) {
 		return a.coord.reply(ctx, in, "Permission denied: you cannot pin this message.")
 	}
-	// The stored capability is what says the platform can pin this part. Reading it
-	// instead of assuming keeps a part that cannot be pinned from reporting success.
+
 	if parts[0].Capabilities&domain.CanPin == 0 {
 		return a.coord.reply(ctx, in, "This message cannot be pinned.")
 	}
@@ -285,8 +267,7 @@ func (a *AdminExecutor) handlePin(ctx context.Context, cmd admin.ParsedCommand, 
 }
 
 func (a *AdminExecutor) handleUnpin(ctx context.Context, cmd admin.ParsedCommand, in admin.Input, e domain.Event) error {
-	// Unpinning mutates a message the bridge posted, not the linked account, so it
-	// is an explicit operator command: any allowlisted user may issue it.
+
 	if cmd.TargetMessageID <= 0 {
 		return a.coord.reply(ctx, in, "Reply to the message you want to unpin.")
 	}
@@ -331,15 +312,13 @@ func (a *AdminExecutor) handleRename(ctx context.Context, cmd admin.ParsedComman
 	}
 	if chat.Topic != nil {
 		if err := a.coord.tgPort.RenameTopic(ctx, *chat.Topic, newName); err != nil {
-			// The stored title changed but the topic still shows the old name;
-			// say so instead of claiming a clean rename.
+
 			return a.coord.reply(ctx, in, "Chat renamed in the bridge, but the topic rename failed: "+describe(err))
 		}
 	}
 	return a.coord.reply(ctx, in, fmt.Sprintf("✏️ Chat renamed to: %s", newName))
 }
 
-// describe renders an error for an operator reply without leaking internals.
 func describe(err error) string {
 	var adapterErr domain.AdapterError
 	if errors.As(err, &adapterErr) {
@@ -415,8 +394,6 @@ func (a *AdminExecutor) handleDel(ctx context.Context, cmd admin.ParsedCommand, 
 		}
 	}
 
-	// Tombstoning after a failed revoke would tell the bridge the message is gone
-	// while it is still readable on WhatsApp.
 	if len(failures) == 0 && msgState.ID > 0 {
 		if err := a.coord.store.TombstoneMessage(ctx, msgState.ID); err != nil {
 			failures = append(failures, "tombstone: "+describe(err))
@@ -429,8 +406,6 @@ func (a *AdminExecutor) handleDel(ctx context.Context, cmd admin.ParsedCommand, 
 	return a.coord.reply(ctx, in, "🗑 Message deleted.")
 }
 
-// partAuthor recovers the bot's own author id from what the delivery already
-// knows about its target, falling back to the recorded part author.
 func partAuthor(d domain.Delivery) string {
 	if d.Text != nil && d.Text.ReplyTo != nil {
 		return d.Text.ReplyTo.Author
@@ -438,9 +413,6 @@ func partAuthor(d domain.Delivery) string {
 	return ""
 }
 
-// bindUncertainMessage records that an uncertain Telegram send actually reached
-// the platform, using the native message id the operator saw in the client. This
-// is the documented recovery path for a create whose acknowledgement was lost.
 func (a *AdminExecutor) bindUncertainMessage(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
 	operationKey := cmd.OperationID.Reveal()
 	if operationKey == "" || cmd.TargetMessageID <= 0 {
@@ -483,9 +455,6 @@ func (a *AdminExecutor) bindUncertainMessage(ctx context.Context, cmd admin.Pars
 	return a.coord.reply(ctx, in, fmt.Sprintf("Bound operation %s to message %d.", operationKey, cmd.TargetMessageID))
 }
 
-// handleRetry re-queues a delivery that is stuck in a terminal-but-recoverable
-// state. The confirm word is preserved from the documented grammar, but the only
-// effect is putting the row back in the queue: nothing is resent from here.
 func (a *AdminExecutor) handleRetry(ctx context.Context, cmd admin.ParsedCommand, in admin.Input) error {
 	operationKey := cmd.OperationID.Reveal()
 	if operationKey == "" || !cmd.ConfirmDuplicateRisk {
@@ -526,9 +495,6 @@ func (c *Coordinator) reply(ctx context.Context, in admin.Input, text string) er
 	return err
 }
 
-// replyPrivate answers in the admin's direct messages so a credential never lands
-// in the shared meta group. If the DM cannot be opened the caller falls back to a
-// non-secret reply.
 func (c *Coordinator) replyPrivate(ctx context.Context, in admin.Input, text string) error {
 	req := domain.SendTextRequest{
 		OperationKey:  fmt.Sprintf("reply-private:%d:%d", in.UserID, time.Now().UnixNano()),

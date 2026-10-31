@@ -10,9 +10,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/telegram"
 )
 
-// A video, voice note, document or sticker sent in a bound Telegram topic must
-// reach WhatsApp. Normalize used to classify everything but text and photo as
-// "telegram.unsupported", so the event was quarantined and nothing was sent.
 func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -30,7 +27,6 @@ func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 			coord, st, _, waPort, _ := setupTestEnvironment(t)
 			ctx := context.Background()
 
-			// Bind the topic first: an unbound topic is unroutable by design.
 			if err := st.DiscoverChat(ctx, domain.ChatCandidate{
 				WhatsAppJID: "15550001111@s.whatsapp.net",
 				Title:       "Alice",
@@ -50,8 +46,6 @@ func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 				t.Fatalf("chat is not active and bound: %+v", chat)
 			}
 
-			// Normalize the real Bot API update, so the media body is parsed the
-			// same way production parses it.
 			raw := json.RawMessage(`{"update_id":77,"message":{"message_id":9,"message_thread_id":5,"date":100,"from":{"id":42},"chat":{"id":-10012345,"type":"supergroup"},"caption":"hi",` + tc.body + `}}`)
 			event, err := telegram.Normalize(coord.cfg.Telegram, raw, "epoch1")
 			if err != nil {
@@ -71,7 +65,6 @@ func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 				t.Fatalf("step inbox: %v", err)
 			}
 
-			// The coordinator planned a delivery; run it against the WhatsApp port.
 			delivery, err := st.ClaimDelivery(ctx, event.OccurredAt.Add(1), 10e9)
 			if err != nil {
 				t.Fatalf("claim delivery: %v", err)

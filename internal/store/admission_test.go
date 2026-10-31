@@ -133,8 +133,7 @@ func TestAdmissionReplayOfATerminalRowAcceptsRevisedBytes(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, "UPDATE bridge_inbox SET state='done' WHERE id=?", a.InboxID); err != nil {
 		t.Fatal(err)
 	}
-	// A normalization revision rewrites how the same identity serializes, so a
-	// redelivery of an already processed message arrives with different bytes.
+
 	e.Raw = []byte("renormalized")
 	b, err := s.Accept(ctx, e)
 	if err != nil {
@@ -146,8 +145,7 @@ func TestAdmissionReplayOfATerminalRowAcceptsRevisedBytes(t *testing.T) {
 }
 
 func TestAdmissionConflictsWhileTheRowIsStillLive(t *testing.T) {
-	// bridge_inbox only allows pending, leased, done and quarantined; the two
-	// non-terminal ones are what a redelivery can still collide with.
+
 	for _, state := range []string{"pending", "leased"} {
 		t.Run(state, func(t *testing.T) {
 			s := testStore(t)

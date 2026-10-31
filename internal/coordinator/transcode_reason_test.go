@@ -10,10 +10,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/media"
 )
 
-// A failed conversion falls back to the source bytes, which is the right call, but
-// the reason has to survive. Every failure used to be reported as "exit error" and
-// logged nowhere, so an uninstalled ffmpeg and a corrupt recording looked identical
-// from the outside.
 func TestConversionFailureIsReportedWithItsCause(t *testing.T) {
 	coord, _, _, _, _ := setupTestEnvironment(t)
 	var buf bytes.Buffer
@@ -36,9 +32,6 @@ func TestConversionFailureIsReportedWithItsCause(t *testing.T) {
 		t.Fatalf("media ref lost: %+v", out)
 	}
 
-	// The voice path down to Telegram goes through its own fallback: WhatsApp PTT
-	// framing is not what Telegram accepts, so a failure there keeps the source
-	// container and used to say nothing about it.
 	delivery := domain.Delivery{
 		OperationKey: "wa:1:voice",
 		Platform:     domain.Telegram,

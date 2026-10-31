@@ -19,10 +19,6 @@ var (
 
 const MaxEventBytes = 1 << 20
 
-// MaxEncodedEventBytes bounds the JSON form of an event. The store persists
-// events as JSON, where a []byte becomes base64 and grows by a third, so the
-// encoded ceiling must be higher than the decoded one; otherwise Validate
-// admits a payload the only writer then refuses.
 const MaxEncodedEventBytes = 2 << 20
 
 type Platform string
@@ -130,11 +126,6 @@ func (m MediaKind) Valid() bool {
 	return false
 }
 
-// MediaRef describes media attached to an event or a delivery. The bytes are
-// never carried here: RawPayload on the delivery holds the adapter envelope that
-// the target adapter knows how to download from.
-// DownloadedMedia is the payload of a media message plus what the sender declared
-// about it. MimeType and FileName may be empty when the platform did not carry them.
 type DownloadedMedia struct {
 	Data     []byte
 	MimeType string
@@ -372,9 +363,7 @@ type TelegramPort interface {
 	SetOwnReaction(context.Context, MessageRef, string) error
 	DownloadFile(context.Context, string) ([]byte, error)
 	EditMetaMessage(context.Context, TopicRef, int, bool, TextContent) error
-	// Pin and Unpin exist so the pin commands can report what actually happened.
-	// Answering "Message pinned" without a port method documented a capability
-	// the bridge never had.
+
 	Pin(context.Context, MessageRef, bool) error
 }
 type WhatsAppPort interface {
@@ -392,9 +381,7 @@ type WhatsAppPort interface {
 	GetGroupMeta(context.Context, string) (GroupMeta, error)
 	GetCommonGroups(context.Context, string) ([]GroupMeta, error)
 	GetAvatar(context.Context, string) ([]byte, error)
-	// DownloadMedia returns the bytes together with the metadata the platform
-	// carried. Returning bare bytes forced the caller to guess a mime type and a
-	// filename, so a document reached Telegram named "file.bin".
+
 	DownloadMedia(context.Context, []byte) (DownloadedMedia, error)
 }
 type PairingNotice struct {
@@ -432,9 +419,6 @@ func (e AdapterError) Error() string {
 	return string(e.EffectiveClass()) + ": " + e.effectiveCode()
 }
 
-// EffectiveClass returns the class the retry logic must use, defaulting an
-// unset or unknown class to Permanent so a zero value can never be mistaken
-// for a retryable failure.
 func (e AdapterError) EffectiveClass() ErrorClass {
 	switch e.Class {
 	case Transient, RateLimited, Permission, Permanent, Conflict, Uncertain:

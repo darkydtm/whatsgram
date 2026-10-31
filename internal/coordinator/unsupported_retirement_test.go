@@ -10,8 +10,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/store"
 )
 
-// whatsappEnvelope mirrors the adapter's private envelope shape so a test event
-// can carry the fields the coordinator reads.
 func whatsappEnvelope(id, chat, sender string, fromMe bool, at time.Time) []byte {
 	raw, _ := json.Marshal(struct {
 		ID        string `json:"id"`
@@ -23,17 +21,6 @@ func whatsappEnvelope(id, chat, sender string, fromMe bool, at time.Time) []byte
 	return raw
 }
 
-// TestUnsupportedWhatsAppEventIsRetiredNotRequeued reproduces the permanent
-// admission churn seen in production: 19 WhatsApp rows sat in `leased` state with
-// their available_at a full day in the past, re-claimed and rejected on every poll.
-//
-// The coordinator's default branch plans a `message.create` delivery for any
-// WhatsApp event it does not special-case. Admission requires the delivery kind to
-// equal the event kind, so for an event normalized as `unsupported` (a protocol
-// notice, an encrypted reaction, an unknown message type) the plan fails with
-// ErrInvalid. The inbox row is left leased, its lease expires, it is re-claimed,
-// and the cycle repeats forever - the row is never completed, never quarantined,
-// and never stops consuming inbox capacity.
 func TestUnsupportedWhatsAppEventIsRetiredNotRequeued(t *testing.T) {
 	coord, st, _, tgPort, _ := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -59,8 +46,6 @@ func TestUnsupportedWhatsAppEventIsRetiredNotRequeued(t *testing.T) {
 		t.Fatalf("accept unsupported: %v", err)
 	}
 
-	// The real loop polls on a short interval; a lease shorter than the test's
-	// patience is what turns one rejection into an endless requeue cycle.
 	for range 5 {
 		_ = coord.StepInbox(ctx)
 		if err := st.RecoverExpiredLeases(ctx, time.Now().Add(time.Hour)); err != nil {

@@ -67,10 +67,7 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 	err = tx.QueryRowContext(ctx, "SELECT id,digest,state FROM bridge_inbox WHERE platform=? AND dedupe_key=?", e.Source, key).Scan(&id, &previous, &previousState)
 	if err == nil {
 		if previous != digest && previousState != "done" && previousState != "quarantined" {
-			// A live row with different bytes is a real identity collision. A
-			// terminal row has no work left to protect: the identity was already
-			// processed, so a replay serialized by a newer normalization is
-			// idempotent instead of a conflict the adapter can never acknowledge.
+
 			return domain.Admission{}, ErrConflict
 		}
 		return domain.Admission{InboxID: id}, nil
@@ -83,8 +80,7 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 		return domain.Admission{}, safe(err)
 	}
 	if count >= int64(s.options.MaxInboxCount) || int64(len(payload)) > s.options.MaxInboxBytes-bytes {
-		// Quarantined rows are terminal, so they must never wedge ingestion: evict
-		// the oldest ones to make room rather than refusing valid traffic forever.
+
 		if err := evictQuarantined(ctx, tx, int64(len(payload)), s.options); err != nil {
 			return domain.Admission{}, err
 		}
@@ -111,9 +107,6 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 	return domain.Admission{Inserted: true, InboxID: id}, safe(err)
 }
 
-// evictQuarantined deletes the oldest quarantined inbox rows until at least
-// needBytes are free. Quarantined rows are terminal diagnostics, never work, so
-// dropping them cannot lose deliverable data.
 func evictQuarantined(ctx context.Context, tx *sql.Tx, needBytes int64, options Options) error {
 	for {
 		var count, bytes int64
@@ -132,15 +125,12 @@ func evictQuarantined(ctx context.Context, tx *sql.Tx, needBytes int64, options 
 			return safe(err)
 		}
 		if removed == 0 {
-			// nothing left to evict; the caller decides saturation
+
 			return nil
 		}
 	}
 }
 
-// ResetCursor drops a stored stream cursor and installs a fresh epoch. Use it when
-// a cursor can no longer be resumed: the Bot API keeps updates for a limited time,
-// so an offset older than that is dead and reusing it would wedge ingestion.
 func (s *Store) ResetCursor(ctx context.Context, stream, epoch string) error {
 	if stream == "" || epoch == "" || len(epoch) > 256 {
 		return ErrInvalid

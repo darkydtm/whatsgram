@@ -7,9 +7,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/admin"
 )
 
-// Pairing links a device to the WhatsApp account behind the bridge, so an operator
-// who is not the driver must not reach it. Every allowlisted user used to be able
-// to start a pairing session and take the account.
 func TestOnlyTheDriverCanPair(t *testing.T) {
 	coord, _, _, _, pairing := setupTestEnvironment(t)
 	ctx := context.Background()

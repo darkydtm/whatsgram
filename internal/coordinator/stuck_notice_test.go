@@ -8,10 +8,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A terminal failure leaves a row that blocks every later delivery of the same
-// message, so the chat went quiet with nothing said: the row was recorded, unusable,
-// and visible only to an operator who happened to run /status. Drive the real path -
-// accept, step the inbox, step the delivery - and assert the notice arrives.
 func TestTerminalFailureIsReportedToTheChat(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -25,9 +21,6 @@ func TestTerminalFailureIsReportedToTheChat(t *testing.T) {
 		t.Fatalf("step inbox: %v", err)
 	}
 
-	// The send reaches the platform and then fails ambiguously: the bridge cannot
-	// know whether it was applied, so the row becomes uncertain. The prefix keeps the
-	// failure on the delivery itself so the notice about it can still be sent.
 	tgPort.mu.Lock()
 	tgPort.sendErr = domain.AdapterError{Class: domain.Uncertain, Code: "no_parts", MayHaveApplied: true}
 	tgPort.failOpPrefix = "wa:"
@@ -53,9 +46,6 @@ func TestTerminalFailureIsReportedToTheChat(t *testing.T) {
 	}
 }
 
-// The retryable branch keeps its own path: a saturated platform retries on its own,
-// and a notice per attempt would spam the topic. This pins the branch condition,
-// since reaching it through the state machine is covered by the store tests.
 func TestRetryableFailureStaysSilent(t *testing.T) {
 	if !retryable(domain.AdapterError{Class: domain.Transient, Code: "saturated"}) {
 		t.Fatal("a transient failure is no longer retryable, so the notice guard is dead")

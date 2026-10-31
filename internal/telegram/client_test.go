@@ -136,8 +136,7 @@ func TestSendPhotoUsesSelectedClientAndNativeIdentity(t *testing.T) {
 	if len(result.Parts) != 1 || result.Parts[0].Ref.Author != "901" || result.Parts[0].Ref.ID != "34" || !result.Parts[0].BridgeOwned {
 		t.Fatalf("unexpected delivery result: %#v", result)
 	}
-	// CanPin was declared and validated but set by no adapter, so /pin gated on a flag
-	// that was always absent. A sent photo can be pinned, so it must say so.
+
 	if result.Parts[0].Capabilities&domain.CanPin == 0 {
 		t.Fatal("a delivered photo does not advertise CanPin")
 	}

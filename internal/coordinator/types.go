@@ -51,23 +51,16 @@ type Options struct {
 	LeaseDuration time.Duration
 	PollInterval  time.Duration
 	Version       string
-	// Transcoder converts media between the Telegram and WhatsApp formats. Nil
-	// means bytes are forwarded as-is, which is what happens when ffmpeg is
-	// unavailable: a voice note still arrives, just in the source codec.
+
 	Transcoder MediaTranscoder
-	// Logger records the failures that have no other channel. Nil discards them,
-	// which is what tests want.
+
 	Logger *slog.Logger
 }
 
-// WithLogger supplies the logger the coordinator writes operational warnings to.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *Options) { o.Logger = l }
 }
 
-// MediaTranscoder is the subset of media.Pipeline the coordinator needs. Both
-// directions are separate calls because the target containers differ: Telegram
-// wants OGG Opus voice, WhatsApp wants OGG Opus PTT with its own framing.
 type MediaTranscoder interface {
 	ProcessVoiceWAToTG(ctx context.Context, src io.Reader, size int64) (*media.MediaFile, error)
 	ProcessVoiceTGToWA(ctx context.Context, src io.Reader, size int64) (*media.MediaFile, error)

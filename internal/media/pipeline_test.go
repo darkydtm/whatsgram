@@ -12,14 +12,13 @@ import (
 )
 
 func TestSplitCaption(t *testing.T) {
-	// 1. Short caption: no overflow
+
 	short := "Hello world"
 	p, o := SplitCaption(short, 1024)
 	if p != short || o != "" {
 		t.Fatalf("expected (%q, \"\"), got (%q, %q)", short, p, o)
 	}
 
-	// 2. Caption exceeding limit: splits cleanly at whitespace
 	words := make([]string, 200)
 	for i := range words {
 		words[i] = "word"
@@ -33,7 +32,6 @@ func TestSplitCaption(t *testing.T) {
 		t.Fatalf("expected non-empty overflow")
 	}
 
-	// 3. Caption with no whitespace
 	solid := strings.Repeat("A", 100)
 	p, o = SplitCaption(solid, 40)
 	if len([]rune(p)) != 40 || len([]rune(o)) != 60 {
@@ -42,20 +40,17 @@ func TestSplitCaption(t *testing.T) {
 }
 
 func TestSplitText(t *testing.T) {
-	// 1. Empty text
+
 	chunks := SplitText("", 100)
 	if len(chunks) != 1 || chunks[0] != "" {
 		t.Fatalf("expected 1 empty chunk, got %v", chunks)
 	}
 
-	// 2. Text within limit
 	chunks = SplitText("sample text", 100)
 	if len(chunks) != 1 || chunks[0] != "sample text" {
 		t.Fatalf("expected 1 chunk, got %v", chunks)
 	}
 
-	// 3. Multi-chunk splitting with unicode runes: Telegram counts UTF-16 units,
-	// so an emoji occupies two units and a 50-unit chunk holds 25 of them.
 	runes := []rune{}
 	for i := 0; i < 150; i++ {
 		runes = append(runes, '🚀')
@@ -80,19 +75,16 @@ func TestSplitText(t *testing.T) {
 func TestProcessSticker(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. WebP sticker
 	s1 := ProcessSticker(ctx, "image/webp", "test.webp")
 	if s1.Degraded || s1.IsAnimated || s1.MimeType != "image/webp" {
 		t.Fatalf("unexpected sticker info for webp: %+v", s1)
 	}
 
-	// 2. Animated TGS sticker degradation
 	s2 := ProcessSticker(ctx, "application/x-tgsticker", "sticker.tgs")
 	if !s2.Degraded || !s2.IsAnimated || s2.FallbackNotice == "" {
 		t.Fatalf("expected graceful degradation for animated tgs sticker: %+v", s2)
 	}
 
-	// 3. Video sticker
 	s3 := ProcessSticker(ctx, "video/webm", "video.webm")
 	if s3.Degraded || !s3.IsVideo {
 		t.Fatalf("expected video sticker: %+v", s3)
@@ -105,7 +97,6 @@ func TestProcessDocument(t *testing.T) {
 		t.Fatalf("NewPipeline failed: %v", err)
 	}
 
-	// Valid document within bounds
 	doc, err := pipe.ProcessDocument(context.Background(), "report.pdf", "application/pdf", 1024)
 	if err != nil {
 		t.Fatalf("ProcessDocument failed: %v", err)
@@ -114,7 +105,6 @@ func TestProcessDocument(t *testing.T) {
 		t.Fatalf("unexpected doc: %+v", doc)
 	}
 
-	// Exceeding limit
 	_, err = pipe.ProcessDocument(context.Background(), "large.bin", "application/octet-stream", MaxWhatsAppDocumentSize+1)
 	if err != ErrFileTooLarge {
 		t.Fatalf("expected ErrFileTooLarge, got %v", err)
@@ -152,7 +142,7 @@ func TestPipelineContextCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately
+	cancel()
 
 	input := bytes.NewReader([]byte("dummy audio content"))
 	_, err = pipe.ProcessVoiceWAToTG(ctx, input, int64(input.Len()))
@@ -160,7 +150,6 @@ func TestPipelineContextCancellation(t *testing.T) {
 		t.Fatalf("expected error on cancelled context, got nil")
 	}
 
-	// Verify no orphaned files in scratch directory
 	entries, readErr := os.ReadDir(scratch)
 	if readErr != nil {
 		t.Fatalf("ReadDir failed: %v", readErr)
@@ -181,7 +170,6 @@ func TestPipelineFFmpegConversion(t *testing.T) {
 		t.Fatalf("NewPipeline failed: %v", err)
 	}
 
-	// Generate a 0.2 second synthetic silent audio using ffmpeg
 	synthPath := filepath.Join(scratch, "synth.wav")
 	cmd := exec.Command("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0.2", synthPath)
 	if err := cmd.Run(); err != nil {
@@ -197,7 +185,6 @@ func TestPipelineFFmpegConversion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// 1. WhatsApp to Telegram voice
 	mfTG, err := pipe.ProcessVoiceWAToTG(ctx, bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatalf("ProcessVoiceWAToTG failed: %v", err)
@@ -212,7 +199,6 @@ func TestPipelineFFmpegConversion(t *testing.T) {
 		t.Fatalf("expected mfTG file removed after cleanup")
 	}
 
-	// 2. Telegram to WhatsApp PTT
 	mfWA, err := pipe.ProcessVoiceTGToWA(ctx, bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatalf("ProcessVoiceTGToWA failed: %v", err)

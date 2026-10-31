@@ -43,8 +43,7 @@ func TestValidateResources(t *testing.T) {
 	c.Media.MaxBytes = 10 * 1024 * 1024 * 1024
 	c.Media.Workers = 64
 	c.Runtime.QueueCapacity = 65536
-	// These maxima are the adapter limits, so a value the bridge rejects at startup
-	// can never pass validation first.
+
 	c.Runtime.MaxAttempts = 20
 	c.Runtime.RetryBase = time.Second
 	c.Runtime.RetryMax = 5 * time.Minute
@@ -53,10 +52,6 @@ func TestValidateResources(t *testing.T) {
 	}
 }
 
-// Validation has to agree with the adapters that consume the values. A reconnect
-// base below one millisecond, or a busy timeout below that, passes an upper-bound
-// check but is refused by whatsapp.New and store.Open, and the startup error names
-// no field.
 func TestLowerBoundsMatchAdapterRequirements(t *testing.T) {
 	for name, mutate := range map[string]func(*Config){
 		"retry base nanosecond": func(c *Config) { c.Runtime.RetryBase = time.Nanosecond },

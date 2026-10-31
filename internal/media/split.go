@@ -4,8 +4,6 @@ import (
 	"strings"
 )
 
-// UTF16Length returns the length Telegram counts for a text, in UTF-16 code
-// units. A rune outside the basic plane counts as two.
 func UTF16Length(text string) int {
 	n := 0
 	for _, r := range text {
@@ -18,8 +16,6 @@ func UTF16Length(text string) int {
 	return n
 }
 
-// splitByUTF16 cuts text so that each piece is at most maxLen UTF-16 units and
-// never splits a surrogate pair.
 func splitByUTF16(text string, maxLen int) []string {
 	if maxLen <= 0 {
 		return []string{text}
@@ -46,8 +42,6 @@ func splitByUTF16(text string, maxLen int) []string {
 	return chunks
 }
 
-// utf16CutRunes returns the rune index that ends the longest prefix of runes
-// fitting maxLen UTF-16 units.
 func utf16CutRunes(runes []rune, maxLen int) int {
 	units := 0
 	cut := 0
@@ -65,8 +59,6 @@ func utf16CutRunes(runes []rune, maxLen int) int {
 	return cut
 }
 
-// SplitCaption splits a caption into a primary part and an overflow part, both
-// bounded in UTF-16 units. If the caption fits, overflow is empty.
 func SplitCaption(caption string, maxLen int) (string, string) {
 	if maxLen <= 0 {
 		maxLen = TelegramCaptionLimit
@@ -98,9 +90,6 @@ func SplitCaption(caption string, maxLen int) (string, string) {
 	return primary, overflow
 }
 
-// SplitText divides text into chunks that each fit maxLen UTF-16 units, which is
-// what Telegram actually enforces. Counting runes under-splits emoji-heavy text
-// and the platform then rejects the whole part.
 func SplitText(text string, maxLen int) []string {
 	if maxLen <= 0 {
 		maxLen = TelegramTextLimit
@@ -116,7 +105,7 @@ func SplitText(text string, maxLen int) []string {
 	for len(remainder) > 0 {
 		cut := utf16CutRunes(remainder, maxLen)
 		if cut == 0 {
-			// A single rune wider than the limit: emit it alone rather than loop.
+
 			cut = 1
 		}
 		if cut >= len(remainder) {
@@ -142,8 +131,6 @@ func SplitText(text string, maxLen int) []string {
 	return chunks
 }
 
-// UTF16ToRuneIndex converts a UTF-16 offset into a rune index, clamping to the
-// text length. The bool reports whether the offset fell inside a surrogate pair.
 func UTF16ToRuneIndex(text string, offset int) (int, bool) {
 	if offset <= 0 {
 		return 0, false
@@ -167,8 +154,6 @@ func UTF16ToRuneIndex(text string, offset int) (int, bool) {
 	return runeIndex, false
 }
 
-// TextEntityRange is a UTF-16 entity span decoupled from the domain package so
-// callers can rebase spans without importing domain here.
 type TextEntityRange struct {
 	Kind    string
 	Start   int
@@ -177,8 +162,6 @@ type TextEntityRange struct {
 	Mention string
 }
 
-// TrimEntitiesToRange keeps only the entities inside a chunk that begins at
-// startRune of the original text, rebasing their offsets onto that chunk.
 func TrimEntitiesToRange(entities []TextEntityRange, start, length int) []TextEntityRange {
 	if len(entities) == 0 || length <= 0 {
 		return nil

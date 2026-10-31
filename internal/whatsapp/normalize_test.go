@@ -91,9 +91,6 @@ func TestNormalizeHistoryEditRetainsEventIDBeforeParseRewrite(t *testing.T) {
 	}
 }
 
-// WHATSAPP_HISTORY_POLICY was parsed, validated and documented, and read by
-// nothing: a deployment that asked for "none" imported every history sync anyway,
-// creating topics and messages the operator had excluded.
 func TestHistoryPolicyControlsHistoryImport(t *testing.T) {
 	ctx := context.Background()
 	chat := types.NewJID("120001", types.GroupServer)
@@ -125,9 +122,7 @@ func TestHistoryPolicyControlsHistoryImport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// normalizeHistorySync parses each stored message through the network client
-		// and skips everything when it is absent, so a client without one would report
-		// zero events for either policy and the test would prove nothing.
+
 		c.network = &fakeNetwork{Client: c.client, connected: true}
 		if _, err := c.network.ParseWebMessage(chat, syncEvt.Data.Conversations[0].Messages[0].Message); err != nil {
 			t.Fatalf("fixture does not parse: %v", err)
@@ -151,7 +146,6 @@ func TestNormalizeHistorySyncChronologicalOrder(t *testing.T) {
 	chat := types.NewJID("120000", types.GroupServer)
 	sender := types.NewJID("15550000002", types.DefaultUserServer)
 
-	// Create 3 messages with timestamps: 3000 (newest), 1000 (oldest), 2000 (middle)
 	makeWebMsg := func(id, text string, ts uint64) *waWeb.WebMessageInfo {
 		raw := &waE2E.Message{Conversation: proto.String(text)}
 		return &waWeb.WebMessageInfo{
@@ -194,9 +188,8 @@ func TestNormalizeHistorySyncChronologicalOrder(t *testing.T) {
 		t.Fatalf("expected 3 events, got %d", len(events))
 	}
 
-	// Verify chronological order: MSG-1 (1000) -> MSG-2 (2000) -> MSG-3 (3000)
 	expectedOrder := []string{"first message (oldest)", "second message (middle)", "third message (newest)"}
-	expectedTimestamps := []int64{1000 * 1000, 2000 * 1000, 3000 * 1000} // seconds to millis
+	expectedTimestamps := []int64{1000 * 1000, 2000 * 1000, 3000 * 1000}
 
 	for i, ev := range events {
 		if ev.Text.Text != expectedOrder[i] {
@@ -220,7 +213,6 @@ func TestNormalizeSystemEvents(t *testing.T) {
 	groupJID := types.NewJID("120001", types.GroupServer)
 	userJID := types.NewJID("15550000003", types.DefaultUserServer)
 
-	// 1. GroupInfo join & rename
 	grpEvt := &events.GroupInfo{
 		JID:  groupJID,
 		Join: []types.JID{userJID},
@@ -240,7 +232,6 @@ func TestNormalizeSystemEvents(t *testing.T) {
 		t.Errorf("expected rename message, got %s", evs[1].Text.Text)
 	}
 
-	// 2. CallOffer & CallTerminate
 	callEvt := &events.CallOffer{
 		BasicCallMeta: types.BasicCallMeta{
 			From:   userJID,

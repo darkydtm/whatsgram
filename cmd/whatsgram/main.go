@@ -22,13 +22,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/whatsapp"
 )
 
-// startPairing drives the startup pairing flow selected by configuration. The
-// secret is a credential: it goes to the log redacted and to the driver operator
-// only through the /pair command, never to the shared group.
-// deliveryLease bounds how long a claimed delivery stays owned. It must outlast
-// the slowest adapter call, otherwise the recovery loop reclaims an in-flight send,
-// marks it uncertain, and the completion then fails its own lease fence. Both the
-// Telegram HTTP client and the WhatsApp adapter allow 35s per call.
 func deliveryLease(operationTimeout time.Duration) time.Duration {
 	const adapterTimeout = 35 * time.Second
 	if operationTimeout < adapterTimeout {
@@ -37,16 +30,10 @@ func deliveryLease(operationTimeout time.Duration) time.Duration {
 	return operationTimeout + 10*time.Second
 }
 
-// telegramResumePoint reports the last moment the bridge can prove it was in contact
-// with Telegram. The poller only rewinds a cursor that looks stale, and it decides
-// that from this value, so handing it time.Now() unconditionally disabled the
-// safeguard: a database restored from a backup claims to have been polling a second
-// ago, and getUpdates with an offset past the bot's stream returns nothing forever.
-// Use the database file's mtime as the evidence of when this process last ran.
 func telegramResumePoint(ctx context.Context, st *store.Store, dbPath string, logger *slog.Logger) time.Time {
 	cursor, err := st.Cursor(ctx, "telegram")
 	if err != nil || cursor.NextOffset == 0 {
-		// No stored offset means nothing to rewind, so a fresh start is correct.
+
 		return time.Now()
 	}
 	info, statErr := os.Stat(dbPath)
@@ -57,9 +44,6 @@ func telegramResumePoint(ctx context.Context, st *store.Store, dbPath string, lo
 	return info.ModTime()
 }
 
-// startPairing drives the startup pairing flow selected by configuration. The
-// secret is a credential: it goes to the log redacted and to the driver operator
-// only through the /pair command, never to the shared group.
 func startPairing(ctx context.Context, logger *slog.Logger, client *whatsapp.Client, cfg config.WhatsApp) {
 	switch strings.ToLower(strings.TrimSpace(cfg.PairingMode)) {
 	case "", "manual", "off":
@@ -195,13 +179,8 @@ func main() {
 	}
 	defer str.Close()
 
-	// The pipeline owns temp files and ffmpeg. A failure to create it is fatal:
-	// every later media conversion would fail the same way, and the coordinator
-	// would silently fall back to forwarding unconverted bytes.
 	ffmpeg := media.NewFFmpeg(cfg.Media.FFmpeg, cfg.Media.Timeout)
-	// Applied here rather than inside the pipeline so the limit stays a
-	// configuration decision: a long recording is capped instead of occupying a
-	// worker for its whole duration.
+
 	ffmpeg.MaxDuration = cfg.Media.MaxDuration
 	pipeline, err := media.NewPipeline(cfg.Media.TempDir, ffmpeg)
 	if err != nil {
@@ -252,8 +231,7 @@ func main() {
 		ReconnectBase:      cfg.Runtime.RetryBase,
 		ReconnectMax:       cfg.Runtime.RetryMax,
 		MaxConnectAttempts: cfg.Runtime.MaxAttempts,
-		// "recent" opts into backfilling history; "none" means the sync is ignored
-		// instead of imported, which is what the documented default asks for.
+
 		HistoryPolicy: cfg.WhatsApp.HistoryPolicy,
 	}
 
@@ -282,10 +260,6 @@ func main() {
 
 	var wg sync.WaitGroup
 
-	// A runner that dies must take the process down with a non-zero status.
-	// Previously it only called stop(), so main returned normally, the process
-	// exited 0 and a supervisor with Restart=on-failure never restarted a dead
-	// bridge.
 	var runnerErr atomic.Value
 	fail := func(runner string, err error) {
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -324,9 +298,7 @@ func main() {
 				fail("whatsapp", waClient.Run(ctx, str.Accept))
 				return
 			}
-			// An unpaired device never goes online, so delivery can never succeed.
-			// Binding a pairing mode in config used to do nothing at all: the value
-			// only rewrote the /pair command, and a "code" deployment waited forever.
+
 			if !pairingAttempted && cfg.WhatsApp.PairingMode != "" {
 				pairingAttempted = true
 				startPairing(ctx, logger, waClient, cfg.WhatsApp)

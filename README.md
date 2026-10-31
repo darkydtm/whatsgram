@@ -42,23 +42,19 @@ cp .env.example .env
 Edit `.env` to specify your Telegram credentials and authorized users:
 
 ```env
-# Telegram configuration
-WHATSGRAM_TELEGRAM_TOKEN="" # Keep empty if injecting via process environment
-WHATSGRAM_TELEGRAM_CHAT_ID=-1001234567890 # Replace with your forum supergroup ID
-WHATSGRAM_TELEGRAM_ALLOWED_USER_IDS="42" # Replace with your numeric Telegram user ID
+WHATSGRAM_TELEGRAM_TOKEN=""
+WHATSGRAM_TELEGRAM_CHAT_ID=-1001234567890
+WHATSGRAM_TELEGRAM_ALLOWED_USER_IDS="42"
 WHATSGRAM_TELEGRAM_ENDPOINT="https://api.telegram.org"
 WHATSGRAM_TELEGRAM_LOCAL_API=false
 
-# WhatsApp configuration
 WHATSGRAM_WHATSAPP_PAIRING_MODE=qr
 WHATSGRAM_WHATSAPP_PHONE=""
 WHATSGRAM_WHATSAPP_HISTORY_POLICY=none
 
-# Database configuration
 WHATSGRAM_DATABASE_PATH=data/whatsgram.db
 WHATSGRAM_DATABASE_BUSY_TIMEOUT=5s
 
-# Media configuration
 WHATSGRAM_MEDIA_TEMP_DIR=""
 WHATSGRAM_MEDIA_FFMPEG=ffmpeg
 WHATSGRAM_MEDIA_MAX_BYTES=52428800
@@ -66,7 +62,6 @@ WHATSGRAM_MEDIA_MAX_DURATION=10m
 WHATSGRAM_MEDIA_TIMEOUT=2m
 WHATSGRAM_MEDIA_WORKERS=2
 
-# Runtime configuration
 WHATSGRAM_RUNTIME_QUEUE_CAPACITY=256
 WHATSGRAM_RUNTIME_OPERATION_TIMEOUT=30s
 WHATSGRAM_RUNTIME_MAX_ATTEMPTS=5
@@ -86,10 +81,8 @@ Process environment variables override `.env` file values, which override built-
 Compile and run the bridge binary:
 
 ```bash
-# Build static binary
 CGO_ENABLED=0 go build -o whatsgram ./cmd/whatsgram
 
-# Run with token from environment
 export WHATSGRAM_TELEGRAM_TOKEN="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
 ./whatsgram -env .env
 ```
@@ -101,10 +94,8 @@ If `.env` is present in the working directory, running `./whatsgram` will automa
 Build and run using Docker:
 
 ```bash
-# Build container image
 docker build -t whatsgram:latest .
 
-# Run container with persistent data volume
 docker run -d \
   --name whatsgram \
   -e WHATSGRAM_TELEGRAM_TOKEN="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" \
@@ -296,16 +287,12 @@ sqlite3 data/whatsgram.db ".backup data/backup-$(date +%Y%m%d%H%M%S).db"
 Stop the Whatsgram service:
 
 ```bash
-# If running as systemd service
 sudo systemctl stop whatsgram
 
-# Or if running Docker container
 docker stop whatsgram
 
-# Archive database and WAL files
 tar -czvf whatsgram-backup.tar.gz data/whatsgram.db*
 
-# Restart service
 docker start whatsgram
 ```
 

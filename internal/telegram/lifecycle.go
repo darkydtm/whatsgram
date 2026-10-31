@@ -42,8 +42,7 @@ func (c *Client) mapped(ctx context.Context, ref domain.MessageRef, capability u
 	if part.Validate() != nil || part.Ref != ref || part.Deleted || part.Retired || part.Capabilities&capability == 0 || (capability == domain.CanEditText && (!part.BridgeOwned || ref.Author != strconv.FormatInt(botID, 10))) {
 		return 0, 0, adapterError(domain.Permission, "permission_denied")
 	}
-	// Rights can be revoked at any moment; every mutation re-checks them before
-	// touching the wire, exactly like the send path does.
+
 	if err := c.verifyRights(ctx); err != nil {
 		c.mu.Lock()
 		c.ready = false
@@ -53,10 +52,6 @@ func (c *Client) mapped(ctx context.Context, ref domain.MessageRef, capability u
 	return chat, message, nil
 }
 
-// EditText edits the message text, or its caption when the stored part is a photo.
-// A photo part carries CanEditCaption rather than CanEditText: editMessageText on a
-// media message does not change the caption, it fails, so every caption edit used to
-// surface as a "message edited" notice next to the media.
 func (c *Client) EditText(ctx context.Context, ref domain.MessageRef, content domain.TextContent) error {
 	if content.Validate() != nil || utf8.RuneCountInString(content.Text) == 0 || utf8.RuneCountInString(content.Text) > 4096 {
 		return adapterError(domain.Permanent, "invalid_target")
@@ -195,8 +190,7 @@ func (c *Client) EditMetaMessage(ctx context.Context, topic domain.TopicRef, mes
 	if topic.ChatID != c.cfg.ChatID || messageID <= 0 || content.Validate() != nil {
 		return adapterError(domain.Permanent, "invalid_target")
 	}
-	// This path edits the meta card, which lives in the configured forum. It used to
-	// go straight to the wire with no identity and no rights check at all.
+
 	if _, err := c.ensureIdentity(ctx); err != nil {
 		return err
 	}

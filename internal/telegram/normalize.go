@@ -101,10 +101,7 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 					meta.FileID = message.Photo[len(message.Photo)-1].FileID
 					e.Media = &domain.MediaRef{Kind: domain.MediaPhoto, MimeType: "image/jpeg", Bytes: int64(message.Photo[len(message.Photo)-1].FileSize), Width: message.Photo[len(message.Photo)-1].Width, Height: message.Photo[len(message.Photo)-1].Height}
 				} else if media := mediaBody(message); media != nil {
-					// Video, audio, voice, document, sticker and animation arrive as
-					// their own bodies. They used to fall through to
-					// "telegram.unsupported" and were quarantined, so nothing but text
-					// and photos ever reached WhatsApp.
+
 					content := textContent(e.Chat, message, message.Caption, message.CaptionEntities)
 					e.Kind = messageCreateKind(field)
 					e.Text = &content
@@ -132,13 +129,6 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 	return result, nil
 }
 
-// commandLike reports whether an update is a bot command. A leading slash alone
-// is not enough: "/dev/null is a path" is a sentence, not a command, and the old
-// prefix test also stripped the photo off every captioned image whose caption
-// began with a slash. Commands are recognised by a leading bot_command entity or
-// by a leading slash whose first token contains no second slash.
-// messageCreateKind reports the event kind a user message produces. An edited
-// message becomes an edit; anything else is a create.
 func messageCreateKind(field string) domain.EventKind {
 	if field == "edited_message" {
 		return domain.MessageEdit
@@ -146,8 +136,6 @@ func messageCreateKind(field string) domain.EventKind {
 	return domain.MessageCreate
 }
 
-// textContent builds the text content for a message body: the text or caption it
-// carries plus the entities that annotate it, rebased on that same string.
 func textContent(chat string, message *models.Message, text string, entities []models.MessageEntity) domain.TextContent {
 	content := domain.TextContent{Text: text}
 	for _, entity := range entities {
@@ -163,8 +151,6 @@ func textContent(chat string, message *models.Message, text string, entities []m
 	return content
 }
 
-// mediaBody describes the media a message carries, if any. Telegram delivers each
-// kind as its own field, and a message carries at most one of them.
 func mediaBody(message *models.Message) *domain.MediaRef {
 	switch {
 	case message.Video != nil:
@@ -185,7 +171,6 @@ func mediaBody(message *models.Message) *domain.MediaRef {
 	return nil
 }
 
-// telegramFileID returns the file handle used to download the message media.
 func telegramFileID(message *models.Message) string {
 	switch {
 	case message.Video != nil:
@@ -208,8 +193,6 @@ func telegramFileID(message *models.Message) string {
 	return ""
 }
 
-// stickerMime reports the sticker format. Telegram serves WebP for static
-// stickers and WebM for video ones, and the Bot API omits the mime type entirely.
 func stickerMime(sticker *models.Sticker) string {
 	if sticker.IsVideo {
 		return "video/webm"
@@ -217,8 +200,6 @@ func stickerMime(sticker *models.Sticker) string {
 	return "image/webp"
 }
 
-// documentMime keeps a declared type and otherwise falls back to an opaque one,
-// which the adapters treat as a plain file.
 func documentMime(mime string) string {
 	if mime == "" {
 		return "application/octet-stream"
@@ -333,9 +314,6 @@ func finish(e domain.Event, meta Metadata) domain.Event {
 	return e
 }
 
-// NormalizeFallback builds a quarantined event for an update the normalizer could
-// not classify. It keeps the update id as the event key so the caller can still
-// advance its offset, and it keeps the payload only as a redacted digest.
 func NormalizeFallback(cfg config.Telegram, raw json.RawMessage, epoch, reason string) domain.Event {
 	var wire map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &wire)

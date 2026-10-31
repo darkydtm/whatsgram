@@ -19,7 +19,6 @@ func TestPhase5AdvancedEvents(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()
 
-	// Setup a bound chat
 	waJID := "120363000000000000@g.us"
 	err := st.DiscoverChat(ctx, domain.ChatCandidate{
 		WhatsAppJID: waJID,
@@ -158,7 +157,7 @@ func TestPhase5AdvancedEvents(t *testing.T) {
 	})
 
 	t.Run("TimerAndExpirationHandling", func(t *testing.T) {
-		// Set chat timer to 500 milliseconds
+
 		coord.setChatTimer(ctx, waJID, 500*time.Millisecond)
 
 		ev := makeWhatsAppMessageEvent("ephemeral-1", waJID, "15559876543@s.whatsapp.net", false, "This message will expire")
@@ -175,14 +174,12 @@ func TestPhase5AdvancedEvents(t *testing.T) {
 			t.Fatalf("StepDelivery failed: %v", err)
 		}
 
-		// Verify timer was scheduled in store
 		var count int
 		err := st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_timer WHERE state='pending'").Scan(&count)
 		if err != nil || count != 1 {
 			t.Fatalf("expected 1 pending timer, got %d (err: %v)", count, err)
 		}
 
-		// Wait for timer to expire
 		time.Sleep(600 * time.Millisecond)
 
 		if err := coord.StepTimer(ctx); err != nil {
@@ -201,7 +198,7 @@ func TestPhase5AdvancedEvents(t *testing.T) {
 	})
 
 	t.Run("AdminCommandsTimerAndRename", func(t *testing.T) {
-		// Test /timer command
+
 		timerEv := makeTelegramMessageEvent("cmd-timer", -10012345, 42, 100, "/timer 24h")
 		if _, err := st.Accept(ctx, timerEv); err != nil {
 			t.Fatalf("Accept failed: %v", err)
@@ -216,7 +213,6 @@ func TestPhase5AdvancedEvents(t *testing.T) {
 			t.Fatalf("expected timer 24h, got %v (ok=%v)", dur, ok)
 		}
 
-		// Test /rename command
 		renameEv := makeTelegramMessageEvent("cmd-rename", -10012345, 42, 100, "/rename New Topic Name")
 		if _, err := st.Accept(ctx, renameEv); err != nil {
 			t.Fatalf("Accept failed: %v", err)
@@ -271,7 +267,6 @@ func TestPhase5TimerRestartResilience(t *testing.T) {
 	_ = st1.DiscoverChat(ctx, domain.ChatCandidate{WhatsAppJID: waJID, Title: "Group", Source: "group"}, -10012345)
 	_ = st1.BindTopic(ctx, waJID, domain.TopicRef{ChatID: -10012345, ThreadID: 100, Generation: 1})
 
-	// Set chat timer to 400ms
 	coord1.setChatTimer(ctx, waJID, 400*time.Millisecond)
 
 	ev := makeWhatsAppMessageEvent("ephemeral-restart", waJID, "15559876543@s.whatsapp.net", false, "Expiring text")
@@ -285,10 +280,8 @@ func TestPhase5TimerRestartResilience(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Close store and coordinator (simulate shutdown)
 	st1.Close()
 
-	// Simulate restart by opening fresh store and coordinator on the same db file
 	st2, err := store.Open(context.Background(), dbPath, 2*time.Second)
 	if err != nil {
 		t.Fatalf("failed to reopen store: %v", err)
@@ -302,13 +295,11 @@ func TestPhase5TimerRestartResilience(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify chat timer persisted across restart
 	dur, ok := coord2.getChatTimer(ctx, waJID)
 	if !ok || dur != 400*time.Millisecond {
 		t.Fatalf("expected timer 400ms after restart, got %v (ok=%v)", dur, ok)
 	}
 
-	// Wait for timer to expire
 	time.Sleep(500 * time.Millisecond)
 
 	if err := coord2.StepTimer(ctx); err != nil {

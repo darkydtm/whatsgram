@@ -183,9 +183,6 @@ func (s *Store) FailDelivery(ctx context.Context, id int64, token string, decisi
 	return safe(tx.Commit())
 }
 
-// completeAfterConflict completes a delivery that a human verified, bypassing the
-// state machine: the row is still in "uncertain", so the normal completion path
-// would reject it. Parts are inserted through the same validation.
 func (s *Store) completeAfterConflict(ctx context.Context, id int64, parts []domain.DeliveredPart, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

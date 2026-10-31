@@ -14,13 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// TestRedeliveryInAnotherAddressingModeIsNotAConflict reproduces the production
-// admission_conflict burst. WhatsApp redelivers an unacknowledged stanza, and the
-// retry can arrive in the other addressing mode: the first delivery names the
-// sender by LID, the retry by phone number. Both canonicalize to the same author,
-// so they share one dedupe key, but the durable bytes carried the raw address and
-// therefore differed - the store answered ErrConflict, the handler reported
-// failure, and the stanza was redelivered forever.
 func TestRedeliveryInAnotherAddressingModeIsNotAConflict(t *testing.T) {
 	d := deviceFixture(t, true)
 	ctx := context.Background()

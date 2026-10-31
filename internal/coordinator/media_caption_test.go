@@ -8,9 +8,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// A caption longer than the Telegram limit must not lose its tail and must not
-// carry entity spans that fall outside the truncated part: the adapter rejects
-// out-of-range entities as an invalid target, which would kill the whole delivery.
 func TestMediaCaptionOverflowIsDeliveredAndEntitiesTrimmed(t *testing.T) {
 	coord, _, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

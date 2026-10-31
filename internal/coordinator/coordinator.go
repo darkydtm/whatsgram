@@ -203,8 +203,7 @@ func (c *Coordinator) runLeaseRecoveryLoop(ctx context.Context) {
 }
 
 func (c *Coordinator) setChatTimer(ctx context.Context, jid string, d time.Duration) error {
-	// Persist first: the in-memory value is what the delivery path reads, so
-	// caching a timer that failed to store would diverge from the database.
+
 	if err := c.store.SetChatTimer(ctx, jid, d); err != nil {
 		return err
 	}
@@ -290,7 +289,6 @@ func (c *Coordinator) StepTimer(ctx context.Context) error {
 	return c.store.CompleteTimer(ctx, timer.ID, timer.LeaseToken, deliveries, now)
 }
 
-// warn records an operational failure that has no reply or delivery of its own.
 func (c *Coordinator) warn(msg string, args ...any) {
 	if c.options.Logger != nil {
 		c.options.Logger.Warn(msg, args...)

@@ -9,9 +9,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// An uncertain delivery is the state the bridge lands in when a send may or may
-// not have reached the platform. Without a recovery path the row was terminal: the
-// operator could see it but had no way to confirm or retry it.
 func TestUncertainDeliveryCanBeConfirmedOrRetried(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
@@ -42,7 +39,6 @@ func TestUncertainDeliveryCanBeConfirmedOrRetried(t *testing.T) {
 		t.Fatalf("state = %q, want uncertain", found.State)
 	}
 
-	// Retrying requeues the row so the normal delivery loop picks it up again.
 	if err := s.RetryDelivery(ctx, found.Delivery.ID, now); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
@@ -50,9 +46,6 @@ func TestUncertainDeliveryCanBeConfirmedOrRetried(t *testing.T) {
 		t.Fatalf("state after retry = %q (%v), want pending", again.State, err)
 	}
 
-	// A dead row is not revivable: it failed permanently on the platform.
-	// Drive the requeued row to dead through the real state machine, then check
-	// that a dead row is refused: reviving it would resend a rejected message.
 	dead, err := s.ClaimDelivery(ctx, now.Add(time.Second), time.Minute)
 	if err != nil {
 		t.Fatalf("reclaim after retry: %v", err)
@@ -65,8 +58,6 @@ func TestUncertainDeliveryCanBeConfirmedOrRetried(t *testing.T) {
 	}
 }
 
-// Confirming an uncertain send records the delivered part so the message becomes
-// editable and deletable instead of staying ambiguous forever.
 func TestConfirmDeliveryRecordsThePart(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
@@ -106,8 +97,7 @@ func TestConfirmDeliveryRecordsThePart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find parts: %v", err)
 	}
-	// FindParts returns the source part and the delivered part; the delivered one
-	// is the bridge-owned WhatsApp part confirmed above.
+
 	var confirmed int
 	for _, p := range parts {
 		if p.Ref.Platform == part.Ref.Platform && p.Ref.ID == part.Ref.ID && p.BridgeOwned {
@@ -119,9 +109,6 @@ func TestConfirmDeliveryRecordsThePart(t *testing.T) {
 	}
 }
 
-// Rebinding a chat to a new topic generation must retire the rows planned for the
-// old thread. ClaimDelivery matches generations, so those rows were unclaimable
-// forever and still counted against the outbox quota.
 func TestRebindSupersedesRowsOfTheOldGeneration(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
@@ -133,8 +120,7 @@ func TestRebindSupersedesRowsOfTheOldGeneration(t *testing.T) {
 	if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, "op-old-generation")}, now); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	// A rebind is only legal for a chat whose topic is gone, which is the case
-	// this recovers from: the thread was deleted and a new one created.
+
 	if err := s.SetChatState(ctx, chat.ID, chat.Generation, ChatMissing); err != nil {
 		t.Fatalf("mark missing: %v", err)
 	}

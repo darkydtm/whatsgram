@@ -14,7 +14,6 @@ func TestRateLimiterPacing(t *testing.T) {
 
 	ctx := context.Background()
 
-	// First call should not wait significantly
 	start := time.Now()
 	if err := rl.wait(ctx, true); err != nil {
 		t.Fatal(err)
@@ -23,7 +22,6 @@ func TestRateLimiterPacing(t *testing.T) {
 		t.Fatalf("first call took too long: %v", time.Since(start))
 	}
 
-	// Second chat send should wait for chatInterval (80ms)
 	start = time.Now()
 	if err := rl.wait(ctx, true); err != nil {
 		t.Fatal(err)
@@ -33,7 +31,6 @@ func TestRateLimiterPacing(t *testing.T) {
 		t.Fatalf("expected at least 60ms wait for chat send, got %v", dur)
 	}
 
-	// Non-chat send should only wait for minInterval (30ms)
 	start = time.Now()
 	if err := rl.wait(ctx, false); err != nil {
 		t.Fatal(err)
@@ -45,10 +42,10 @@ func TestRateLimiterPacing(t *testing.T) {
 }
 
 func TestRateLimiterBackoffOn429(t *testing.T) {
-	rl := newRateLimiter(true) // zero default intervals
+	rl := newRateLimiter(true)
 
 	ctx := context.Background()
-	// Trigger 429 TooManyRequests with 1 second RetryAfter
+
 	err429 := &bot.TooManyRequestsError{
 		Message:    "Too Many Requests",
 		RetryAfter: 1,

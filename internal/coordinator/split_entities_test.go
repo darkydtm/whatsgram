@@ -9,9 +9,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/media"
 )
 
-// Entities are offsets into the whole text. Sending the full list with the first
-// chunk made Telegram reject spans that lie past that chunk's end, which failed the
-// delivery even though the split itself was correct.
 func TestSplitTextPartsKeepEntitiesInsideTheirChunk(t *testing.T) {
 	coord, _, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

@@ -24,18 +24,18 @@ func TestPollingRateLimitCancellationCapsAndEpochDiagnostic(t *testing.T) {
 		wantOffset   int64
 		old          bool
 		class        domain.ErrorClass
-		// keepsPolling marks a response the loop recovers from instead of failing.
+
 		keepsPolling bool
 	}{
 		{name: "rate_limit", result: `{"ok":false,"error_code":429,"description":"` + testToken + `","parameters":{"retry_after":2}}`, class: ""},
-		// No update id at all: the offset cannot advance, so this really is fatal.
+
 		{name: "unidentifiable", result: `{"ok":true,"result":[{"message":{}}]}`, class: domain.Permanent},
-		// A single unparseable update must be quarantined, not wedge ingestion.
+
 		{name: "oversize_update", result: `{"ok":true,"result":[{"update_id":1,"future":"` + strings.Repeat("x", MaxUpdateBytes) + `"}]}`, wantOffset: 2, keepsPolling: true},
 		{name: "batch_limit", result: `{"ok":true,"result":[` + strings.TrimSuffix(strings.Repeat(`{"update_id":1},`, 101), ",") + `]}`, class: domain.Permanent},
-		// A replayed update below the stored offset is skipped, not a fatal error.
+
 		{name: "lower_epoch", result: `{"ok":true,"result":[{"update_id":1}]}`, offset: 43, wantOffset: 43, keepsPolling: true},
-		// A cursor older than the Bot API retention window is rewound, not fatal.
+
 		{name: "idle_epoch", result: `{"ok":true,"result":[]}`, offset: 43, wantOffset: 0, old: true, keepsPolling: true},
 	}
 	for _, tc := range cases {
@@ -100,8 +100,7 @@ func TestPollingRateLimitCancellationCapsAndEpochDiagnostic(t *testing.T) {
 				t.Fatalf("cursor = %d/%q, want %d/epoch", cursor.NextOffset, cursor.Epoch, tc.wantOffset)
 			}
 			if tc.name == "oversize_update" {
-				// The rejected update is admitted as a quarantined placeholder so the
-				// offset can move past it; dropping it would block every later update.
+
 				var admitted int
 				if err := db.DB().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM bridge_inbox").Scan(&admitted); err != nil {
 					t.Fatal(err)
@@ -114,9 +113,6 @@ func TestPollingRateLimitCancellationCapsAndEpochDiagnostic(t *testing.T) {
 	}
 }
 
-// A transient store failure while admitting a batch is backpressure, not a reason
-// to stop polling: the old code ended the loop and left the bridge deaf until a
-// manual restart.
 func TestPollingRetriesTransientAdmissionFailure(t *testing.T) {
 	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "db"), time.Second)
 	if err != nil {
@@ -132,7 +128,7 @@ func TestPollingRetriesTransientAdmissionFailure(t *testing.T) {
 			return
 		}
 		count.Add(1)
-		// A real update is required: an empty batch never reaches the store.
+
 		fmt.Fprint(w, `{"ok":true,"result":[{"update_id":1,"message":{"message_id":1,"date":1700000000,"from":{"id":42},"chat":{"id":-10042},"text":"hello"}}]}`)
 	}))
 	defer srv.Close()
@@ -142,7 +138,7 @@ func TestPollingRetriesTransientAdmissionFailure(t *testing.T) {
 	}
 	flaky := &flakyBatchStore{Store: db}
 	flaky.failRemaining.Store(2)
-	// Long enough for at least two backoff rounds: the first retry waits 250ms.
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err = c.RunPolling(ctx, flaky, PollOptions{LastContact: time.Now()})
@@ -168,8 +164,6 @@ func (f *flakyBatchStore) AcceptTelegramBatch(ctx context.Context, events []doma
 	return f.Store.AcceptTelegramBatch(ctx, events, next, epoch)
 }
 
-// A rejected update must still advance the offset, otherwise one malformed payload
-// blocks every later update forever.
 func TestQuarantineFallbackKeepsUpdateID(t *testing.T) {
 	raw := json.RawMessage(`{"update_id":42,"message":{"message_id":1}}`)
 	e := NormalizeFallback(testConfig("https://example.test"), raw, "epoch", "invalid_payload")

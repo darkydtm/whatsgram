@@ -7,9 +7,6 @@ import (
 	"github.com/darkydtm/whatsgram/internal/domain"
 )
 
-// sendPhoto is capped at 10 MB while a general upload is capped at 50 MB. Accepting
-// the larger limit locally meant a 20 MB image passed validation, cost a full
-// upload, and was then refused by Telegram as a permanent error.
 func TestSendPhotoRejectsAboveThePhotoLimit(t *testing.T) {
 	c, err := New(testConfig("http://127.0.0.1:1"), nil, nil)
 	if err != nil {
@@ -29,8 +26,6 @@ func TestSendPhotoRejectsAboveThePhotoLimit(t *testing.T) {
 	}
 }
 
-// A body below the limit must still be rejected only by the network, not by the
-// size gate, so the gate above is not passing everything by accident.
 func TestSendPhotoAcceptsBelowThePhotoLimit(t *testing.T) {
 	c, err := New(testConfig("http://127.0.0.1:1"), nil, nil)
 	if err != nil {
