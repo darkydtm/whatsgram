@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/darkydtm/whatsgram/internal/config"
 	"github.com/darkydtm/whatsgram/internal/domain"
@@ -501,5 +502,88 @@ func TestSendMediaGroupUncertainResponse(t *testing.T) {
 				t.Errorf("expected uncertain without mappings, got %#v %v", result, err)
 			}
 		})
+	}
+}
+
+func TestSendMediaGroupOverBudgetIsSplittable(t *testing.T) {
+	data := make([]byte, maxUploadBytes/2+1)
+	items := []domain.SendMediaGroupItem{
+		{MemberID: "a", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: data},
+		{MemberID: "b", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: data},
+	}
+	c, err := New(testConfig("http://localhost"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042}, Items: items}
+	_, err = c.SendMediaGroup(context.Background(), request)
+	var ae domain.AdapterError
+	if !errors.As(err, &ae) || ae.Class != domain.Transient || ae.Code != "media_group_too_large" || ae.MayHaveApplied {
+		t.Fatalf("expected splittable pre-send error, got %v", err)
+	}
+	items[0].Data = make([]byte, maxUploadBytes+1)
+	items[1].Data = []byte("x")
+	_, err = c.SendMediaGroup(context.Background(), request)
+	if !errors.As(err, &ae) || ae.Class != domain.Permanent {
+		t.Fatalf("expected invalid member to remain permanent, got %v", err)
+	}
+}
+
+func TestSendMediaGroupSerializesUploadsAcrossClients(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var uploads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if initialization(w, r) {
+			return
+		}
+		if uploads.Add(1) == 1 {
+			started <- struct{}{}
+			<-release
+		}
+		writeOK(w, `[{"message_id":1,"chat":{"id":-10042},"from":{"id":901}},{"message_id":2,"chat":{"id":-10042},"from":{"id":901}}]`)
+	}))
+	defer srv.Close()
+	first, err := New(testConfig(srv.URL), srv.Client(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := New(testConfig(srv.URL), srv.Client(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*Client{first, second} {
+		if err := c.Initialize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		c.SetLimiterIntervals(0, 0)
+	}
+	request := domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042}, Items: []domain.SendMediaGroupItem{
+		{MemberID: "a", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: []byte("a")},
+		{MemberID: "b", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: []byte("b")},
+	}}
+	done := make(chan error, 1)
+	go func() { _, err := first.SendMediaGroup(context.Background(), request); done <- err }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("first upload did not start")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err = second.SendMediaGroup(ctx, request)
+	close(release)
+	if firstErr := <-done; firstErr != nil {
+		t.Fatal(firstErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || uploads.Load() != 1 {
+		t.Fatalf("waiting upload was not canceled before sending: err=%v uploads=%d", err, uploads.Load())
+	}
+	if _, err := second.SendMediaGroup(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if uploads.Load() != 2 {
+		t.Fatalf("uploads after release = %d", uploads.Load())
 	}
 }

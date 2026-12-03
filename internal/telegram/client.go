@@ -430,6 +430,9 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
 }
 
+// ponytail: serialize buffered group uploads; use a weighted budget if throughput matters.
+var mediaGroupUploadSlot = make(chan struct{}, 1)
+
 func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGroupRequest) (domain.SendMediaGroupResult, error) {
 	invalid := func() (domain.SendMediaGroupResult, error) {
 		return domain.SendMediaGroupResult{}, adapterError(domain.Permanent, "invalid_target")
@@ -457,7 +460,7 @@ func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGro
 		if kind == domain.MediaPhoto {
 			limit = maxPhotoBytes
 		}
-		if category != groupKind || item.MemberID == "" || len(item.MemberID) > 512 || memberIDs[item.MemberID] || item.Media.Validate() != nil || len(item.Data) == 0 || len(item.Data) > limit || len(item.Data) > maxUploadBytes-total || utf16Length(item.Media.Caption) > maxCaptionUnits || (domain.TextContent{Text: item.Media.Caption, Entities: item.Entities}).Validate() != nil {
+		if category != groupKind || item.MemberID == "" || len(item.MemberID) > 512 || memberIDs[item.MemberID] || item.Media.Validate() != nil || len(item.Data) == 0 || len(item.Data) > limit || utf16Length(item.Media.Caption) > maxCaptionUnits || (domain.TextContent{Text: item.Media.Caption, Entities: item.Entities}).Validate() != nil {
 			return invalid()
 		}
 		memberIDs[item.MemberID] = true
@@ -494,6 +497,9 @@ func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGro
 			params.Media = append(params.Media, &models.InputMediaDocument{Media: mediaName, MediaAttachment: attachment, Caption: item.Media.Caption, CaptionEntities: entities})
 		}
 	}
+	if total > maxUploadBytes {
+		return domain.SendMediaGroupResult{}, adapterError(domain.Transient, "media_group_too_large")
+	}
 	if replyID != 0 {
 		params.ReplyParameters = &models.ReplyParameters{MessageID: replyID}
 	}
@@ -511,6 +517,15 @@ func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGro
 		return domain.SendMediaGroupResult{}, err
 	}
 	if err := c.limiter.wait(ctx, true); err != nil {
+		return domain.SendMediaGroupResult{}, err
+	}
+	select {
+	case mediaGroupUploadSlot <- struct{}{}:
+	case <-ctx.Done():
+		return domain.SendMediaGroupResult{}, ctx.Err()
+	}
+	defer func() { <-mediaGroupUploadSlot }()
+	if err := ctx.Err(); err != nil {
 		return domain.SendMediaGroupResult{}, err
 	}
 	messages, err := c.api.SendMediaGroup(ctx, params)
