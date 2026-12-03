@@ -292,6 +292,7 @@ type SendPhotoRequest struct {
 	Entities       []TextEntity
 	FileName       string
 	Data           []byte
+	ReplyTo        *MessageRef
 }
 
 type SendMediaRequest struct {
@@ -302,6 +303,7 @@ type SendMediaRequest struct {
 	Media          MediaRef
 	Entities       []TextEntity
 	Data           []byte
+	ReplyTo        *MessageRef
 }
 
 const (
