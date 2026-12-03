@@ -65,6 +65,34 @@ func TestEventCarriesMedia(t *testing.T) {
 	}
 }
 
+func TestEventGroupValidation(t *testing.T) {
+	ref := MessageRef{Platform: WhatsApp, Chat: "chat", Author: "author", ID: "member"}
+	e := Event{Key: "key", Source: WhatsApp, Kind: MessageCreate, Chat: ref.Chat, Actor: ref.Author, Target: &ref, Version: SourceVersion{Kind: "wa.message", Digest: "digest"}, Media: &MediaRef{Kind: MediaPhoto}, Group: &MessageGroup{ID: "album"}}
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	negative := int32(-1)
+	for _, group := range []*MessageGroup{{}, {ID: "bad\x00id"}, {ID: "album", Index: &negative}} {
+		invalid := e
+		invalid.Group = group
+		if !errors.Is(invalid.Validate(), ErrInvalid) {
+			t.Fatal("invalid group accepted")
+		}
+	}
+	for _, mutate := range []func(*Event){
+		func(e *Event) { e.Actor = "other" },
+		func(e *Event) { e.Chat = "other" },
+		func(e *Event) { e.Media = nil },
+		func(e *Event) { e.Kind = MessageEdit },
+	} {
+		invalid := e
+		mutate(&invalid)
+		if !errors.Is(invalid.Validate(), ErrInvalid) {
+			t.Fatal("invalid group scope accepted")
+		}
+	}
+}
+
 func TestAdapterErrorEffectiveClass(t *testing.T) {
 	if got := (AdapterError{}).EffectiveClass(); got != Permanent {
 		t.Fatalf("zero class must be permanent, got %s", got)

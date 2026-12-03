@@ -150,6 +150,18 @@ func (m MediaRef) Validate() error {
 	return nil
 }
 
+type MessageGroup struct {
+	ID    string
+	Index *int32 `json:",omitempty"`
+}
+
+func (g MessageGroup) Validate() error {
+	if !bounded(g.ID, 256) || strings.ContainsAny(g.ID, "\r\n") || (g.Index != nil && *g.Index < 0) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 type Event struct {
 	InboxID          int64
 	Key              string
@@ -162,6 +174,7 @@ type Event struct {
 	Version          SourceVersion
 	Text             *TextContent
 	Media            *MediaRef
+	Group            *MessageGroup `json:",omitempty"`
 	Metadata         []byte
 	Raw              []byte
 	TelegramThreadID int64 `json:",omitempty"`
@@ -181,6 +194,9 @@ func (e Event) Validate() error {
 		return ErrInvalid
 	}
 	if e.Target != nil && (e.Target.Validate() != nil || e.Target.Platform != e.Source || e.Target.Chat != e.Chat) {
+		return ErrInvalid
+	}
+	if e.Group != nil && (e.Group.Validate() != nil || e.Kind != MessageCreate || e.Media == nil || e.Target == nil || e.Target.Author != e.Actor) {
 		return ErrInvalid
 	}
 	if e.Text != nil && e.Text.Validate() != nil {
