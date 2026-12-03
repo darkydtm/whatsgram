@@ -127,6 +127,60 @@ func TestSendTextUsesPersistedIDAndRealReplyProto(t *testing.T) {
 	}
 }
 
+func TestSendMediaReply(t *testing.T) {
+	d := deviceFixture(t, true)
+	c, err := New(context.Background(), d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeNetwork{Client: c.client, connected: true, response: whatsmeow.SendResponse{ID: "PERSISTED", Sender: d.GetJID()}}
+	c.network = f
+	reply := domain.MessageRef{Platform: domain.WhatsApp, Chat: "120000@g.us", Author: "15550000002@s.whatsapp.net", ID: "ORIGINAL"}
+	check := func(ci *waE2E.ContextInfo) {
+		t.Helper()
+		if ci.GetStanzaID() != reply.ID || ci.GetParticipant() != reply.Author || ci.GetRemoteJID() != reply.Chat {
+			t.Fatalf("incorrect reply context: %v", ci)
+		}
+	}
+	if _, err := c.SendPhoto(context.Background(), domain.SendPhotoRequest{OperationKey: "op", WhatsAppSendID: "PERSISTED", WhatsAppChat: reply.Chat, Data: []byte("photo"), ReplyTo: &reply}); err != nil {
+		t.Fatal(err)
+	}
+	check(f.message.GetImageMessage().GetContextInfo())
+	for _, kind := range []domain.MediaKind{domain.MediaPhoto, domain.MediaVideo, domain.MediaAnimation, domain.MediaAudio, domain.MediaVoice, domain.MediaSticker, domain.MediaDocument} {
+		t.Run(string(kind), func(t *testing.T) {
+			if _, err := c.SendMedia(context.Background(), domain.SendMediaRequest{OperationKey: "op", WhatsAppSendID: "PERSISTED", WhatsAppChat: reply.Chat, Media: domain.MediaRef{Kind: kind, Caption: "caption"}, Data: []byte("media"), ReplyTo: &reply}); err != nil {
+				t.Fatal(err)
+			}
+			var ci *waE2E.ContextInfo
+			switch kind {
+			case domain.MediaPhoto:
+				ci = f.message.GetImageMessage().GetContextInfo()
+			case domain.MediaVideo, domain.MediaAnimation:
+				ci = f.message.GetVideoMessage().GetContextInfo()
+			case domain.MediaAudio, domain.MediaVoice:
+				ci = f.message.GetAudioMessage().GetContextInfo()
+			case domain.MediaSticker:
+				ci = f.message.GetStickerMessage().GetContextInfo()
+			case domain.MediaDocument:
+				ci = f.message.GetDocumentMessage().GetContextInfo()
+			}
+			check(ci)
+		})
+	}
+	for _, invalid := range []domain.MessageRef{
+		{Platform: domain.WhatsApp, Chat: "other@g.us", Author: reply.Author, ID: reply.ID},
+		{Platform: domain.Telegram, Chat: reply.Chat, Author: reply.Author, ID: reply.ID},
+		{Platform: domain.WhatsApp, Chat: reply.Chat, Author: "invalid", ID: reply.ID},
+	} {
+		if _, err := c.SendMedia(context.Background(), domain.SendMediaRequest{OperationKey: "op", WhatsAppSendID: "PERSISTED", WhatsAppChat: reply.Chat, Media: domain.MediaRef{Kind: domain.MediaSticker}, Data: []byte("media"), ReplyTo: &invalid}); err != nil {
+			t.Fatal(err)
+		}
+		if f.message.GetStickerMessage().GetContextInfo() != nil {
+			t.Error("unsafe reply attached")
+		}
+	}
+}
+
 func TestSendTextRejectsMissingIDBeforeTransport(t *testing.T) {
 	c, err := New(context.Background(), deviceFixture(t, true), Options{})
 	if err != nil {

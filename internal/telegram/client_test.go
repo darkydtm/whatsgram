@@ -294,4 +294,67 @@ func TestSendTextTransfersEntities(t *testing.T) {
 	}
 }
 
+func TestSendMediaReply(t *testing.T) {
+	var wantReply bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if initialization(w, r) {
+			return
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+		}
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+testToken+"/")
+		if method != "sendPhoto" && method != "sendSticker" && r.FormValue("caption") != "caption" {
+			t.Errorf("incorrect caption for %s", method)
+		}
+		var reply struct {
+			MessageID int `json:"message_id"`
+		}
+		value := r.FormValue("reply_parameters")
+		if wantReply && (json.Unmarshal([]byte(value), &reply) != nil || reply.MessageID != 5) {
+			t.Errorf("incorrect reply parameters: %q", value)
+		} else if !wantReply && value != "" {
+			t.Errorf("unexpected reply parameters: %q", value)
+		}
+		writeOK(w, `{"message_id":34,"message_thread_id":7,"date":10,"chat":{"id":-10042,"type":"supergroup"},"from":{"id":901,"is_bot":true}}`)
+	}))
+	defer srv.Close()
+	c, err := New(testConfig(srv.URL), srv.Client(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	topic := domain.TopicRef{ChatID: -10042, ThreadID: 7, Generation: 1}
+	reply := domain.MessageRef{Platform: domain.Telegram, Chat: "-10042", Author: "12", ID: "5"}
+	wantReply = true
+	if _, err := c.SendPhoto(context.Background(), domain.SendPhotoRequest{TelegramTopic: topic, Data: []byte("photo"), ReplyTo: &reply}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []domain.MediaKind{domain.MediaVideo, domain.MediaAnimation, domain.MediaVoice, domain.MediaAudio, domain.MediaSticker, domain.MediaDocument} {
+		t.Run(string(kind), func(t *testing.T) {
+			if _, err := c.SendMedia(context.Background(), domain.SendMediaRequest{TelegramTopic: topic, Media: domain.MediaRef{Kind: kind, Caption: "caption"}, Data: []byte("media"), ReplyTo: &reply}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	wantReply = false
+	if _, err := c.SendPhoto(context.Background(), domain.SendPhotoRequest{TelegramTopic: topic, Data: []byte("photo")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []domain.MessageRef{
+		{Platform: domain.Telegram, Chat: "-10043", Author: "12", ID: "5"},
+		{Platform: domain.Telegram, Chat: "-10042", Author: "12", ID: "05"},
+		{Platform: domain.WhatsApp, Chat: "-10042", Author: "12", ID: "5"},
+	} {
+		if _, err := c.SendPhoto(context.Background(), domain.SendPhotoRequest{TelegramTopic: topic, Data: []byte("photo"), ReplyTo: &invalid}); err == nil {
+			t.Error("accepted invalid photo reply")
+		}
+		if _, err := c.SendMedia(context.Background(), domain.SendMediaRequest{TelegramTopic: topic, Media: domain.MediaRef{Kind: domain.MediaVideo}, Data: []byte("media"), ReplyTo: &invalid}); err == nil {
+			t.Error("accepted invalid media reply")
+		}
+	}
+}
+
 var _ io.Reader

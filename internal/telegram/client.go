@@ -281,6 +281,13 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 		Caption:         request.Caption,
 		CaptionEntities: toTelegramEntities(request.Entities),
 	}
+	if request.ReplyTo != nil {
+		chat, message, err := c.target(*request.ReplyTo)
+		if err != nil || chat != chatID {
+			return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
+		}
+		params.ReplyParameters = &models.ReplyParameters{MessageID: message}
+	}
 	if err := ctx.Err(); err != nil {
 		return domain.SendResult{}, err
 	}
@@ -368,6 +375,14 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		c.mu.Unlock()
 		return domain.SendResult{}, err
 	}
+	var reply *models.ReplyParameters
+	if request.ReplyTo != nil {
+		chat, message, err := c.target(*request.ReplyTo)
+		if err != nil || chat != request.TelegramTopic.ChatID {
+			return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
+		}
+		reply = &models.ReplyParameters{MessageID: message}
+	}
 	filename := request.Media.FileName
 	if filename == "" {
 		filename = "file" + extensionFor(request.Media.MimeType)
@@ -382,17 +397,17 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	var message *models.Message
 	switch request.Media.Kind {
 	case domain.MediaVideo:
-		message, err = c.api.SendVideo(ctx, &bot.SendVideoParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Video: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds()), Width: request.Media.Width, Height: request.Media.Height, SupportsStreaming: true})
+		message, err = c.api.SendVideo(ctx, &bot.SendVideoParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Video: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds()), Width: request.Media.Width, Height: request.Media.Height, SupportsStreaming: true})
 	case domain.MediaAnimation:
-		message, err = c.api.SendAnimation(ctx, &bot.SendAnimationParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Animation: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds()), Width: request.Media.Width, Height: request.Media.Height})
+		message, err = c.api.SendAnimation(ctx, &bot.SendAnimationParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Animation: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds()), Width: request.Media.Width, Height: request.Media.Height})
 	case domain.MediaVoice:
-		message, err = c.api.SendVoice(ctx, &bot.SendVoiceParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Voice: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds())})
+		message, err = c.api.SendVoice(ctx, &bot.SendVoiceParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Voice: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds())})
 	case domain.MediaAudio:
-		message, err = c.api.SendAudio(ctx, &bot.SendAudioParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Audio: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds())})
+		message, err = c.api.SendAudio(ctx, &bot.SendAudioParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Audio: upload, Caption: caption, CaptionEntities: entities, Duration: int(request.Media.Duration.Seconds())})
 	case domain.MediaSticker:
-		message, err = c.api.SendSticker(ctx, &bot.SendStickerParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Sticker: upload})
+		message, err = c.api.SendSticker(ctx, &bot.SendStickerParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Sticker: upload})
 	default:
-		message, err = c.api.SendDocument(ctx, &bot.SendDocumentParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, Document: upload, Caption: caption, CaptionEntities: entities})
+		message, err = c.api.SendDocument(ctx, &bot.SendDocumentParams{ChatID: c.cfg.ChatID, MessageThreadID: thread, ReplyParameters: reply, Document: upload, Caption: caption, CaptionEntities: entities})
 	}
 	c.limiter.recordError(err)
 	if err != nil {

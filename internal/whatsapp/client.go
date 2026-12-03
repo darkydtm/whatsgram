@@ -512,19 +512,30 @@ func buildText(chat types.JID, content domain.TextContent) (*waE2E.Message, erro
 	if content.Validate() != nil || content.Text == "" {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
-	if content.ReplyTo == nil {
+	reply, err := replyContext(chat, content.ReplyTo)
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil {
 		return &waE2E.Message{Conversation: proto.String(content.Text)}, nil
 	}
-	r := content.ReplyTo
+	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(content.Text), ContextInfo: reply}}, nil
+}
+
+func replyContext(chat types.JID, r *domain.MessageRef) (*waE2E.ContextInfo, error) {
+	if r == nil {
+		return nil, nil
+	}
+	if r.Validate() != nil {
+		return nil, adapterError(domain.Permanent, "invalid_target")
+	}
 	if r.Platform != domain.WhatsApp || r.Chat != chat.String() {
-		return &waE2E.Message{Conversation: proto.String(content.Text)}, nil
+		return nil, nil
 	}
 	if _, err := parseChat(r.Author); err != nil {
-		return &waE2E.Message{Conversation: proto.String(content.Text)}, nil
+		return nil, nil
 	}
-	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(content.Text), ContextInfo: &waE2E.ContextInfo{
-		StanzaID: proto.String(r.ID), Participant: proto.String(r.Author), RemoteJID: proto.String(r.Chat),
-	}}}, nil
+	return &waE2E.ContextInfo{StanzaID: proto.String(r.ID), Participant: proto.String(r.Author), RemoteJID: proto.String(r.Chat)}, nil
 }
 
 func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (domain.SendResult, error) {
@@ -620,12 +631,17 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 	if err != nil {
 		return domain.SendResult{}, err
 	}
+	reply, err := replyContext(chat, request.ReplyTo)
+	if err != nil {
+		return domain.SendResult{}, err
+	}
 	resp, err := c.network.Upload(ctx, request.Data, whatsmeow.MediaImage)
 	if err != nil {
 		return domain.SendResult{}, adapterError(domain.Transient, "not_connected")
 	}
 	fileLen := uint64(len(request.Data))
 	imageMsg := &waE2E.ImageMessage{
+		ContextInfo:   reply,
 		Caption:       proto.String(request.Caption),
 		Mimetype:      proto.String("image/jpeg"),
 		URL:           proto.String(resp.URL),
@@ -673,6 +689,10 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	case domain.MediaAudio, domain.MediaVoice:
 		mediaType = whatsmeow.MediaAudio
 	}
+	reply, err := replyContext(chat, request.ReplyTo)
+	if err != nil {
+		return domain.SendResult{}, err
+	}
 	resp, err := c.network.Upload(ctx, request.Data, mediaType)
 	if err != nil {
 		return domain.SendResult{}, adapterError(domain.Transient, "not_connected")
@@ -686,13 +706,15 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	switch request.Media.Kind {
 	case domain.MediaPhoto:
 		msg.ImageMessage = &waE2E.ImageMessage{
-			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime),
+			ContextInfo: reply,
+			Caption:     proto.String(request.Media.Caption), Mimetype: proto.String(mime),
 			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
 			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
 		}
 	case domain.MediaVideo, domain.MediaAnimation:
 		msg.VideoMessage = &waE2E.VideoMessage{
-			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime),
+			ContextInfo: reply,
+			Caption:     proto.String(request.Media.Caption), Mimetype: proto.String(mime),
 			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
 			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
 			Seconds: proto.Uint32(uint32(request.Media.Duration.Seconds())), Width: proto.Uint32(uint32(request.Media.Width)), Height: proto.Uint32(uint32(request.Media.Height)),
@@ -700,14 +722,16 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		}
 	case domain.MediaAudio, domain.MediaVoice:
 		msg.AudioMessage = &waE2E.AudioMessage{
-			Mimetype: proto.String(mime), PTT: proto.Bool(request.Media.Kind == domain.MediaVoice),
+			ContextInfo: reply,
+			Mimetype:    proto.String(mime), PTT: proto.Bool(request.Media.Kind == domain.MediaVoice),
 			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
 			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
 			Seconds: proto.Uint32(uint32(request.Media.Duration.Seconds())),
 		}
 	case domain.MediaSticker:
 		msg.StickerMessage = &waE2E.StickerMessage{
-			Mimetype: proto.String(mime), URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath),
+			ContextInfo: reply,
+			Mimetype:    proto.String(mime), URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath),
 			MediaKey: resp.MediaKey, FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256,
 			FileLength: proto.Uint64(fileLen), Width: proto.Uint32(uint32(request.Media.Width)), Height: proto.Uint32(uint32(request.Media.Height)),
 		}
@@ -717,7 +741,8 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 			fileName = "file"
 		}
 		msg.DocumentMessage = &waE2E.DocumentMessage{
-			Caption: proto.String(request.Media.Caption), Mimetype: proto.String(mime), FileName: proto.String(fileName),
+			ContextInfo: reply,
+			Caption:     proto.String(request.Media.Caption), Mimetype: proto.String(mime), FileName: proto.String(fileName),
 			URL: proto.String(resp.URL), DirectPath: proto.String(resp.DirectPath), MediaKey: resp.MediaKey,
 			FileEncSHA256: resp.FileEncSHA256, FileSHA256: resp.FileSHA256, FileLength: proto.Uint64(fileLen),
 		}
