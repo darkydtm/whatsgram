@@ -61,6 +61,27 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 		return notConnErr
 	}
 
+	if delivery.Text != nil && delivery.Text.ReplyTo != nil {
+		content, pending, resolveErr := c.resolveReplyTo(ctx, delivery.Platform, *delivery.Text)
+		if resolveErr != nil {
+			retryErr := domain.AdapterError{Class: domain.Transient, Cause: resolveErr}
+			if failErr := c.handleDeliveryError(ctx, delivery, retryErr, false, now); failErr != nil {
+				return failErr
+			}
+			return resolveErr
+		}
+		if pending && !delivery.ReplyDeadline.IsZero() && now.Before(delivery.ReplyDeadline) {
+			availableAt := now.Add(time.Second)
+			if availableAt.After(delivery.ReplyDeadline) {
+				availableAt = delivery.ReplyDeadline
+			}
+			return c.store.FailDelivery(ctx, delivery.ID, delivery.LeaseToken, domain.RecoveryDecision{
+				State: "pending", ErrorClass: domain.Transient, AvailableAt: availableAt,
+			}, now)
+		}
+		delivery.Text = &content
+	}
+
 	beginErr := c.store.BeginSend(ctx, delivery.ID, delivery.LeaseToken, now)
 	if beginErr != nil {
 		if failErr := c.handleDeliveryError(ctx, delivery, beginErr, false, now); failErr != nil {
@@ -181,6 +202,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 			OperationKey:  delivery.OperationKey,
 			TelegramTopic: topic,
 			Caption:       caption,
+			ReplyTo:       content.ReplyTo,
 			Entities:      captionEntities,
 			FileName:      mediaRef.FileName,
 			Data:          data,
@@ -203,6 +225,7 @@ func (c *Coordinator) sendTelegramMedia(ctx context.Context, delivery domain.Del
 			OperationKey:  delivery.OperationKey,
 			TelegramTopic: topic,
 			Media:         out,
+			ReplyTo:       content.ReplyTo,
 			Entities:      captionEntities,
 			Data:          data,
 		})
@@ -286,7 +309,7 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 	case "message.create":
 		content := domain.TextContent{}
 		if delivery.Text != nil {
-			content = c.resolveReplyTo(ctx, domain.Telegram, *delivery.Text)
+			content = *delivery.Text
 		}
 
 		if mediaResult, err, handled := c.sendTelegramMedia(ctx, delivery, topic, &content); handled {
@@ -379,7 +402,7 @@ func (c *Coordinator) sendTelegram(ctx context.Context, delivery domain.Delivery
 		}
 		content := domain.TextContent{}
 		if delivery.Text != nil {
-			content = c.resolveReplyTo(ctx, domain.Telegram, *delivery.Text)
+			content = *delivery.Text
 		}
 
 		targetRef := *delivery.Target
@@ -567,7 +590,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 	case "message.create":
 		content := domain.TextContent{}
 		if delivery.Text != nil {
-			content = c.resolveReplyTo(ctx, domain.WhatsApp, *delivery.Text)
+			content = *delivery.Text
 		}
 
 		isPhoto := delivery.Media != nil && delivery.Media.Kind == domain.MediaPhoto
@@ -589,11 +612,15 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 						sendID = c.waPort.AllocateSendID()
 					}
 					c.recordBridgeSend(sendID)
+					if strings.HasPrefix(content.Text, "[Reply to an unavailable message]\n") && (mediaOut.Kind == domain.MediaAudio || mediaOut.Kind == domain.MediaVoice || mediaOut.Kind == domain.MediaSticker) {
+						mediaOut.Kind = domain.MediaDocument
+					}
 					mediaOut.Caption = content.Text
 					return c.waPort.SendMedia(ctx, domain.SendMediaRequest{
 						OperationKey:   delivery.OperationKey,
 						WhatsAppChat:   delivery.EchoActor,
 						WhatsAppSendID: sendID,
+						ReplyTo:        content.ReplyTo,
 						Media:          mediaOut,
 						Data:           fileBytes,
 					})
@@ -617,6 +644,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 						WhatsAppChat:   delivery.EchoActor,
 						WhatsAppSendID: sendID,
 						Caption:        content.Text,
+						ReplyTo:        content.ReplyTo,
 						Data:           fileBytes,
 					}
 					return c.waPort.SendPhoto(ctx, req)
@@ -676,7 +704,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 		}
 		content := domain.TextContent{}
 		if delivery.Text != nil {
-			content = c.resolveReplyTo(ctx, domain.WhatsApp, *delivery.Text)
+			content = *delivery.Text
 		}
 
 		targetRef := *delivery.Target
@@ -754,42 +782,58 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 	}
 }
 
-func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.Platform, content domain.TextContent) domain.TextContent {
+func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.Platform, content domain.TextContent) (domain.TextContent, bool, error) {
 	if content.ReplyTo == nil {
-		return content
+		return content, false, nil
 	}
-
-	if content.ReplyTo.Platform == targetPlatform {
-		if part, err := c.store.Part(ctx, *content.ReplyTo); err == nil && part.Deleted {
-			content.ReplyTo = nil
-		}
-		return content
+	ref := *content.ReplyTo
+	ref.Device = ""
+	parts, err := c.store.FindParts(ctx, ref)
+	if err != nil && !errors.Is(err, store.ErrNoWork) {
+		return content, false, err
 	}
-
-	parts, err := c.store.FindParts(ctx, *content.ReplyTo)
+	pending := errors.Is(err, store.ErrNoWork)
 	if err == nil {
-		var fallback *domain.MessageRef
-		for _, p := range parts {
-			if p.Ref.Platform == targetPlatform && !p.Deleted {
-				if p.Index == 0 || p.Role == domain.RolePrimary {
-					mapped := p.Ref
-					content.ReplyTo = &mapped
-					return content
-				}
-				if fallback == nil {
-					ref := p.Ref
-					fallback = &ref
-				}
+		state, stateErr := c.store.Message(ctx, ref)
+		if stateErr != nil {
+			return content, false, stateErr
+		}
+		sourceAvailable := false
+		for _, part := range parts {
+			if part.Ref == ref && !part.Deleted && !part.Retired {
+				sourceAvailable = true
+				break
 			}
 		}
-		if fallback != nil {
-			content.ReplyTo = fallback
-			return content
+		if sourceAvailable && !state.Tombstone {
+			pending = true
+			var fallback *domain.MessageRef
+			for _, part := range parts {
+				if part.Ref.Platform != targetPlatform {
+					continue
+				}
+				if part.Deleted || part.Retired {
+					pending = false
+					continue
+				}
+				if part.Ref == ref || part.Index == 0 || part.Role == domain.RolePrimary {
+					mapped := part.Ref
+					content.ReplyTo = &mapped
+					return content, false, nil
+				}
+				if fallback == nil {
+					mapped := part.Ref
+					fallback = &mapped
+				}
+			}
+			if fallback != nil {
+				content.ReplyTo = fallback
+				return content, false, nil
+			}
 		}
 	}
-
 	content.ReplyTo = nil
-	return content
+	return *prependText(&content, "[Reply to an unavailable message]\n"), pending, nil
 }
 
 func (c *Coordinator) handleDeliveryError(ctx context.Context, d domain.Delivery, sendErr error, sendStarted bool, now time.Time) error {

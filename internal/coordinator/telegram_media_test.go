@@ -10,6 +10,43 @@ import (
 	"github.com/darkydtm/whatsgram/internal/telegram"
 )
 
+func TestTelegramMediaReplyTarget(t *testing.T) {
+	coord, _, tgPort, _, _ := setupTestEnvironment(t)
+	ref := &domain.MessageRef{Platform: domain.Telegram, Chat: "-10012345", Author: "42", ID: "123"}
+	content := domain.TextContent{Text: "caption", ReplyTo: ref}
+	delivery := domain.Delivery{Platform: domain.Telegram, OperationKey: "media-reply", Media: &domain.MediaRef{Kind: domain.MediaPhoto}, RawPayload: []byte(`{}`)}
+	if _, err, handled := coord.sendTelegramMedia(context.Background(), delivery, domain.TopicRef{ChatID: -10012345, ThreadID: 5}, &content); err != nil || !handled {
+		t.Fatalf("media send: handled=%v error=%v", handled, err)
+	}
+	if len(tgPort.sentPhotos) != 1 || tgPort.sentPhotos[0].ReplyTo == nil || tgPort.sentPhotos[0].ReplyTo.ID != ref.ID {
+		t.Fatalf("media reply lost target: %+v", tgPort.sentPhotos)
+	}
+}
+
+func TestWhatsAppMediaReplyAndUnavailableFallback(t *testing.T) {
+	coord, _, _, waPort, _ := setupTestEnvironment(t)
+	ref := &domain.MessageRef{Platform: domain.WhatsApp, Chat: "15550001111@s.whatsapp.net", Author: "15550001111@s.whatsapp.net", ID: "target"}
+	delivery := domain.Delivery{
+		OperationKey: "media-reply", Platform: domain.WhatsApp, Kind: "message.create",
+		EchoActor: ref.Chat, WhatsAppSendID: "reserved-id",
+		Media: &domain.MediaRef{Kind: domain.MediaVoice},
+		Text:  &domain.TextContent{ReplyTo: ref}, RawPayload: []byte(`{"file_id":"voice"}`),
+	}
+	if _, err := coord.sendWhatsApp(context.Background(), delivery); err != nil {
+		t.Fatal(err)
+	}
+	if len(waPort.sentMedia) != 1 || waPort.sentMedia[0].ReplyTo == nil || waPort.sentMedia[0].ReplyTo.ID != ref.ID || waPort.sentMedia[0].WhatsAppSendID != "reserved-id" {
+		t.Fatalf("media reply was not sent with its target and reserved ID: %+v", waPort.sentMedia)
+	}
+	delivery.Text = &domain.TextContent{Text: "[Reply to an unavailable message]\n"}
+	if _, err := coord.sendWhatsApp(context.Background(), delivery); err != nil {
+		t.Fatal(err)
+	}
+	if len(waPort.sentMedia) != 2 || waPort.sentMedia[1].Media.Kind != domain.MediaDocument || waPort.sentMedia[1].Media.Caption != delivery.Text.Text || waPort.sentMedia[1].WhatsAppSendID != "reserved-id" {
+		t.Fatalf("captionless fallback was not sent as one reserved document: %+v", waPort.sentMedia)
+	}
+}
+
 func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 	for _, tc := range []struct {
 		name string

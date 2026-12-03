@@ -492,6 +492,7 @@ type Delivery struct {
 	ExpectedVersion SourceVersion
 	Text            *TextContent
 	Media           *MediaRef
+	ReplyDeadline   time.Time `json:",omitempty"`
 	WhatsAppSendID  string
 	EchoActor       string
 	RawPayload      []byte `json:",omitempty"`

@@ -284,11 +284,6 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 			return c.completeInbox(ctx, e, token, now)
 		}
 
-		if textContent.ReplyTo != nil && textContent.ReplyTo.Platform != domain.WhatsApp {
-			resolved := c.resolveReplyTo(ctx, domain.WhatsApp, *textContent)
-			textContent = &resolved
-		}
-
 		sendID := c.waPort.AllocateSendID()
 		c.recordBridgeSend(sendID)
 
@@ -306,6 +301,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 			ExpectedVersion: e.Version,
 			Target:          &waPart.Ref,
 			Text:            textContent,
+			ReplyDeadline:   replyDeadline(now, textContent),
 			WhatsAppSendID:  sendID,
 			EchoActor:       chat.WhatsAppJID,
 		}
@@ -342,11 +338,6 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 		return c.completeInbox(ctx, e, token, now)
 	}
 
-	if textContent.ReplyTo != nil && textContent.ReplyTo.Platform != domain.WhatsApp {
-		resolved := c.resolveReplyTo(ctx, domain.WhatsApp, *textContent)
-		textContent = &resolved
-	}
-
 	sendID := c.waPort.AllocateSendID()
 	c.recordBridgeSend(sendID)
 
@@ -363,6 +354,7 @@ func (c *Coordinator) handleTelegramEvent(ctx context.Context, e domain.Event, t
 		TopicGeneration: chat.Generation,
 		ExpectedVersion: e.Version,
 		Text:            textContent,
+		ReplyDeadline:   replyDeadline(now, textContent),
 		Media:           e.Media,
 		WhatsAppSendID:  sendID,
 		EchoActor:       chat.WhatsAppJID,
@@ -475,10 +467,6 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 		if formatted == nil {
 			return c.completeInbox(ctx, e, token, now)
 		}
-		if formatted.ReplyTo != nil && formatted.ReplyTo.Platform != domain.Telegram {
-			resolved := c.resolveReplyTo(ctx, domain.Telegram, *formatted)
-			formatted = &resolved
-		}
 
 		opKey := fmt.Sprintf("wa:edit:%d:%s", e.InboxID, e.Key)
 		if isCaption {
@@ -494,6 +482,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 			ExpectedVersion: e.Version,
 			Target:          &tgPart.Ref,
 			Text:            formatted,
+			ReplyDeadline:   replyDeadline(now, formatted),
 			EchoActor:       chat.WhatsAppJID,
 		}
 
@@ -619,10 +608,6 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 		if formatted.ForwardLabel != "" {
 			formatted = prependText(formatted, "↪️ "+formatted.ForwardLabel+"\n")
 		}
-		if formatted.ReplyTo != nil && formatted.ReplyTo.Platform != domain.Telegram {
-			resolved := c.resolveReplyTo(ctx, domain.Telegram, *formatted)
-			formatted = &resolved
-		}
 
 		opKey := fmt.Sprintf("wa:%d:%s", e.InboxID, e.Key)
 		if isFromMe {
@@ -643,6 +628,7 @@ func (c *Coordinator) handleWhatsAppEvent(ctx context.Context, e domain.Event, t
 			TopicGeneration: chat.Generation,
 			ExpectedVersion: e.Version,
 			Text:            formatted,
+			ReplyDeadline:   replyDeadline(now, formatted),
 			Media:           e.Media,
 			EchoActor:       chat.WhatsAppJID,
 			RawPayload:      e.Raw,
@@ -940,6 +926,13 @@ func (c *Coordinator) formatWhatsAppText(ctx context.Context, e domain.Event, is
 		return appendHyperlink(e.Text, authorName, authorURL)
 	}
 	return e.Text
+}
+
+func replyDeadline(now time.Time, content *domain.TextContent) time.Time {
+	if content == nil || content.ReplyTo == nil {
+		return time.Time{}
+	}
+	return now.Add(15 * time.Second)
 }
 
 func prependText(original *domain.TextContent, prefix string) *domain.TextContent {

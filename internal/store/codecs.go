@@ -45,6 +45,7 @@ type storedDelivery struct {
 	LeaseToken      string
 	LeaseUntil      time.Time
 	SendStartedAt   *time.Time
+	ReplyDeadline   time.Time `json:",omitempty"`
 }
 
 func marshalEvent(e domain.Event) ([]byte, error) {
@@ -56,5 +57,5 @@ func marshalText(text *domain.TextContent) ([]byte, error) {
 }
 
 func marshalDelivery(d domain.Delivery) ([]byte, error) {
-	return json.Marshal(storedDelivery{d.ID, d.OperationKey, d.Platform, d.Kind, d.ChatID, d.TopicGeneration, d.MessageID, d.DependsOnID, d.Target, d.ExpectedVersion, (*storedText)(d.Text), d.Media, d.WhatsAppSendID, d.EchoActor, d.RawPayload, d.LeaseToken, d.LeaseUntil, d.SendStartedAt})
+	return json.Marshal(storedDelivery{d.ID, d.OperationKey, d.Platform, d.Kind, d.ChatID, d.TopicGeneration, d.MessageID, d.DependsOnID, d.Target, d.ExpectedVersion, (*storedText)(d.Text), d.Media, d.WhatsAppSendID, d.EchoActor, d.RawPayload, d.LeaseToken, d.LeaseUntil, d.SendStartedAt, d.ReplyDeadline})
 }

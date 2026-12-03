@@ -1131,6 +1131,7 @@ func TestCrossPlatformReplyMapping(t *testing.T) {
 		t.Fatalf("expected WhatsApp ReplyTo with ID wa-msg-1, got: %+v", lastWa.Content.ReplyTo)
 	}
 
+	waSendCount := len(waPort.sentRequests)
 	tgUnmappedEvent := makeTelegramMessageEvent("tg-reply-2", -10012345, 42, 25, "Unmapped reply")
 	tgUnmappedEvent.Text.ReplyTo = &domain.MessageRef{
 		Platform: domain.Telegram,
@@ -1147,9 +1148,32 @@ func TestCrossPlatformReplyMapping(t *testing.T) {
 	if err := coord.StepDelivery(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if len(waPort.sentRequests) != waSendCount {
+		t.Fatalf("unmapped reply sent before deadline: %d sends", len(waPort.sentRequests))
+	}
+	var deliveryID int64
+	var payload []byte
+	if err := st.DB().QueryRowContext(ctx, "SELECT id,payload FROM bridge_outbox ORDER BY id DESC LIMIT 1").Scan(&deliveryID, &payload); err != nil {
+		t.Fatal(err)
+	}
+	var deferred domain.Delivery
+	if err := json.Unmarshal(payload, &deferred); err != nil {
+		t.Fatal(err)
+	}
+	deferred.ReplyDeadline = time.Now().Add(-time.Second)
+	payload, err = json.Marshal(deferred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx, "UPDATE bridge_outbox SET payload=?,available_at_ms=0 WHERE id=?", payload, deliveryID); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
 	lastWa = waPort.LastSentRequest()
-	if lastWa.Content.ReplyTo != nil {
-		t.Fatalf("expected nil ReplyTo for unmapped target, got: %+v", lastWa.Content.ReplyTo)
+	if lastWa.Content.ReplyTo != nil || !strings.Contains(lastWa.Content.Text, "[Reply to an unavailable message]") {
+		t.Fatalf("missing unresolved reply annotation: %+v", lastWa.Content)
 	}
 }
 
@@ -1212,6 +1236,7 @@ func TestCrossPlatformReplyMappingReverse(t *testing.T) {
 		t.Fatalf("expected Telegram ReplyTo with ID tg-msg-origin, got: %+v", lastTg.Content.ReplyTo)
 	}
 
+	tgSendCount := len(tgPort.sentRequests)
 	waUnmappedEvent := makeWhatsAppMessageEvent("wa-reply-2", waJID, waJID, false, "Unmapped WA reply")
 	waUnmappedEvent.Text.ReplyTo = &domain.MessageRef{
 		Platform: domain.WhatsApp,
@@ -1228,9 +1253,82 @@ func TestCrossPlatformReplyMappingReverse(t *testing.T) {
 	if err := coord.StepDelivery(ctx); err != nil {
 		t.Fatal(err)
 	}
-	lastTg = tgPort.LastSentRequest()
-	if lastTg.Content.ReplyTo != nil {
-		t.Fatalf("expected nil ReplyTo for unmapped target, got: %+v", lastTg.Content.ReplyTo)
+	if len(tgPort.sentRequests) != tgSendCount {
+		t.Fatalf("unmapped reply sent before deadline: %d sends", len(tgPort.sentRequests))
+	}
+}
+
+func TestReplyDeferralSurvivesReopenAndResolves(t *testing.T) {
+	coord, st, tgPort, _, _ := setupTestEnvironment(t)
+	ctx := context.Background()
+	jid := "15550009999@s.whatsapp.net"
+	if err := st.DiscoverChat(ctx, domain.ChatCandidate{WhatsAppJID: jid, Title: "Reply", Source: "test"}, -10012345); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.BindTopic(ctx, jid, domain.TopicRef{ChatID: -10012345, ThreadID: 36, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	original := makeWhatsAppMessageEvent("late-original", jid, jid, false, "original")
+	reply := makeWhatsAppMessageEvent("early-reply", jid, jid, false, "reply")
+	reply.Text.ReplyTo = original.Target
+	if _, err := st.Accept(ctx, reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	var payload []byte
+	var state string
+	var started *int64
+	if err := st.DB().QueryRowContext(ctx, "SELECT id,payload,state,send_started_at_ms FROM bridge_outbox ORDER BY id DESC LIMIT 1").Scan(&id, &payload, &state, &started); err != nil {
+		t.Fatal(err)
+	}
+	var before domain.Delivery
+	if err := json.Unmarshal(payload, &before); err != nil || before.ReplyDeadline.IsZero() || state != "pending" || started != nil {
+		t.Fatalf("reply not durably deferred: state=%s deadline=%v started=%v error=%v", state, before.ReplyDeadline, started, err)
+	}
+	var dbPath string
+	if err := st.DB().QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&dbPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(ctx, dbPath, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	coord.store = reopened
+	if err := reopened.DB().QueryRowContext(ctx, "SELECT payload FROM bridge_outbox WHERE id=?", id).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	var after domain.Delivery
+	if err := json.Unmarshal(payload, &after); err != nil || !after.ReplyDeadline.Equal(before.ReplyDeadline) || after.Text == nil || after.Text.ReplyTo == nil || after.Text.ReplyTo.ID != original.Target.ID {
+		t.Fatalf("reply deadline or source lost after reopen: %+v error=%v", after, err)
+	}
+	if _, err := reopened.Accept(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.DB().ExecContext(ctx, "UPDATE bridge_outbox SET available_at_ms=0 WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := tgPort.LastSentRequest()
+	if sent.Content.ReplyTo == nil || sent.Content.ReplyTo.Platform != domain.Telegram {
+		t.Fatalf("late mapping was not used: %+v", sent.Content.ReplyTo)
 	}
 }
 
