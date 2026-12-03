@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -358,3 +359,147 @@ func TestSendMediaReply(t *testing.T) {
 }
 
 var _ io.Reader
+
+func TestSendMediaGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		kinds []domain.MediaKind
+	}{
+		{"photo_video", []domain.MediaKind{domain.MediaPhoto, domain.MediaVideo}},
+		{"ten_photos", []domain.MediaKind{domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto, domain.MediaPhoto}},
+		{"audio", []domain.MediaKind{domain.MediaAudio, domain.MediaAudio}},
+		{"documents", []domain.MediaKind{domain.MediaDocument, domain.MediaDocument}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := make([]domain.SendMediaGroupItem, len(tc.kinds))
+			for i, kind := range tc.kinds {
+				items[i] = domain.SendMediaGroupItem{MemberID: fmt.Sprint(i), Media: domain.MediaRef{Kind: kind, Caption: fmt.Sprintf("caption%d", i), FileName: "original.jpg"}, Entities: []domain.TextEntity{{Kind: "bold", StartUTF16: 0, LengthUTF16: 1}}, Data: []byte(fmt.Sprintf("data%d", i)), ReplyTo: &domain.MessageRef{Platform: domain.Telegram, Chat: "-10042", Author: "12", ID: "5"}}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if initialization(w, r) {
+					return
+				}
+				if r.URL.Path != "/bot"+testToken+"/sendMediaGroup" {
+					t.Errorf("unexpected path: %s", r.URL.Path)
+					return
+				}
+				if err := r.ParseMultipartForm(1 << 20); err != nil {
+					t.Error(err)
+					return
+				}
+				if r.FormValue("chat_id") != "-10042" || r.FormValue("message_thread_id") != "7" {
+					t.Error("incorrect topic")
+				}
+				var reply struct {
+					MessageID int `json:"message_id"`
+				}
+				if json.Unmarshal([]byte(r.FormValue("reply_parameters")), &reply) != nil || reply.MessageID != 5 {
+					t.Error("incorrect reply")
+				}
+				var media []struct {
+					Type     string `json:"type"`
+					Media    string `json:"media"`
+					Caption  string `json:"caption"`
+					Entities []struct {
+						Type string `json:"type"`
+					} `json:"caption_entities"`
+				}
+				if err := json.Unmarshal([]byte(r.FormValue("media")), &media); err != nil || len(media) != len(items) {
+					t.Errorf("invalid media: %v", err)
+					return
+				}
+				var result []string
+				for i, m := range media {
+					if m.Type != string(tc.kinds[i]) || m.Caption != items[i].Media.Caption || len(m.Entities) != 1 || m.Entities[0].Type != "bold" || !strings.HasSuffix(m.Media, "-original.jpg") {
+						t.Errorf("incorrect item %d", i)
+					}
+					file, _, err := r.FormFile(strings.TrimPrefix(m.Media, "attach://"))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					data, err := io.ReadAll(file)
+					file.Close()
+					if err != nil || string(data) != string(items[i].Data) {
+						t.Errorf("incorrect attachment %d", i)
+					}
+					result = append(result, fmt.Sprintf(`{"message_id":%d,"message_thread_id":7,"chat":{"id":-10042},"from":{"id":901}}`, 100+i))
+				}
+				writeOK(w, "["+strings.Join(result, ",")+"]")
+			}))
+			defer srv.Close()
+			c, err := New(testConfig(srv.URL), srv.Client(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := c.SendMediaGroup(context.Background(), domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042, ThreadID: 7}, Items: items})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Parts) != len(items) || result.AcceptedAt.IsZero() {
+				t.Fatalf("invalid result: %#v", result)
+			}
+			for i, part := range result.Parts {
+				if part.MemberID != items[i].MemberID || part.Part.Ref.ID != fmt.Sprint(100+i) {
+					t.Errorf("incorrect mapping: %#v", part)
+				}
+			}
+		})
+	}
+}
+
+func TestSendMediaGroupRejectsInvalidInput(t *testing.T) {
+	base := domain.SendMediaGroupItem{MemberID: "a", Media: domain.MediaRef{Kind: domain.MediaPhoto}, Data: []byte("x")}
+	other := base
+	other.MemberID = "b"
+	badKind := other
+	badKind.Media.Kind = domain.MediaAudio
+	reply := other
+	reply.ReplyTo = &domain.MessageRef{Platform: domain.Telegram, Chat: "-10042", Author: "12", ID: "5"}
+	many := make([]domain.SendMediaGroupItem, 11)
+	for i := range many {
+		many[i] = base
+		many[i].MemberID = fmt.Sprint(i)
+	}
+	for _, items := range [][]domain.SendMediaGroupItem{{base}, many, {base, badKind}, {base, reply}, {base, base}} {
+		c, err := New(testConfig("http://localhost"), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.SendMediaGroup(context.Background(), domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042}, Items: items})
+		var ae domain.AdapterError
+		if !errors.As(err, &ae) || ae.Class != domain.Permanent {
+			t.Errorf("expected permanent error, got %v", err)
+		}
+	}
+}
+
+func TestSendMediaGroupUncertainResponse(t *testing.T) {
+	for _, response := range []string{
+		`[]`,
+		`[{"message_id":0,"chat":{"id":-10042},"from":{"id":901}},{"message_id":2,"chat":{"id":-10042},"from":{"id":901}}]`,
+		`[{"message_id":2,"chat":{"id":-10042},"from":{"id":901}},{"message_id":2,"chat":{"id":-10042},"from":{"id":901}}]`,
+		`[{"message_id":2,"chat":{"id":-10042},"from":{"id":901}}]`,
+		`[{"message_id":"bad"}]`,
+		`[{"message_id":2,"chat":{"id":-10042}},{"message_id":3,"chat":{"id":-10042},"from":{"id":901}}]`,
+	} {
+		t.Run(response, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !initialization(w, r) {
+					writeOK(w, response)
+				}
+			}))
+			defer srv.Close()
+			c, err := New(testConfig(srv.URL), srv.Client(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := []domain.SendMediaGroupItem{{MemberID: "a", Media: domain.MediaRef{Kind: domain.MediaPhoto}, Data: []byte("a")}, {MemberID: "b", Media: domain.MediaRef{Kind: domain.MediaPhoto}, Data: []byte("b")}}
+			result, err := c.SendMediaGroup(context.Background(), domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042}, Items: items})
+			var ae domain.AdapterError
+			if !errors.As(err, &ae) || ae.Class != domain.Uncertain || !ae.MayHaveApplied || len(result.Parts) != 0 {
+				t.Errorf("expected uncertain without mappings, got %#v %v", result, err)
+			}
+		})
+	}
+}
