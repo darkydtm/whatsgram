@@ -442,17 +442,68 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 			e.Kind, metadata.Reason = "unsupported", "message-type"
 		}
 	}
-	if e.Kind == domain.MessageCreate && body != nil && forwardContext(body).GetIsForwarded() {
-		if e.Text == nil {
-			e.Text = &domain.TextContent{}
+	if e.Kind == domain.MessageCreate && body != nil {
+		info := forwardContext(body)
+		reply, err := c.replyFromContext(ctx, chat, info)
+		if err != nil {
+			return nil, err
 		}
-		e.Text.ForwardLabel = "Forwarded"
+		if reply != nil || info.GetIsForwarded() {
+			if e.Text == nil {
+				e.Text = &domain.TextContent{}
+			}
+			e.Text.ReplyTo = reply
+			if info.GetIsForwarded() {
+				e.Text.ForwardLabel = "Forwarded"
+			}
+		}
 	}
 	e.Metadata, _ = json.Marshal(metadata)
 	if e.Validate() != nil {
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	return []domain.Event{e}, nil
+}
+
+func (c *Client) replyFromContext(ctx context.Context, chat types.JID, info *waE2E.ContextInfo) (*domain.MessageRef, error) {
+	if info == nil || !validID(info.GetStanzaID()) || info.GetParticipant() == "" {
+		return nil, nil
+	}
+	if info.GetRemoteJID() != "" {
+		remote, err := types.ParseJID(info.GetRemoteJID())
+		if err != nil || remote.IsEmpty() {
+			return nil, nil
+		}
+		remote, err = c.canonical(ctx, remote)
+		if err != nil {
+			return nil, err
+		}
+		if remote != chat {
+			return nil, nil
+		}
+	}
+	participant, err := types.ParseJID(info.GetParticipant())
+	if err != nil || participant.IsEmpty() || participant.User == "" || (participant.Server != types.DefaultUserServer && participant.Server != types.HiddenUserServer) {
+		return nil, nil
+	}
+	participant, err = c.canonical(ctx, participant)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Server != types.GroupServer {
+		owner, err := c.canonical(ctx, c.device.GetJID())
+		if err != nil {
+			return nil, err
+		}
+		if participant != chat && participant != owner {
+			return nil, nil
+		}
+	}
+	ref := &domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: participant.String(), ID: info.GetStanzaID(), Device: participant.String()}
+	if ref.Validate() != nil {
+		return nil, nil
+	}
+	return ref, nil
 }
 
 func (c *Client) targetFromKey(ctx context.Context, chat, actor types.JID, key *waCommon.MessageKey) (*domain.MessageRef, error) {

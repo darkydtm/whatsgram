@@ -21,6 +21,116 @@ func messageFixture(id string, sender types.JID, raw *waE2E.Message) *events.Mes
 	return (&events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("120000", types.GroupServer), Sender: sender, IsGroup: true}, ID: id, Timestamp: time.Unix(1000, 0)}, RawMessage: raw}).UnwrapRaw()
 }
 
+func TestNormalizeReplyContexts(t *testing.T) {
+	ctx := context.Background()
+	d := deviceFixture(t, true)
+	c, err := New(ctx, d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pn := types.NewJID("15550000002", types.DefaultUserServer)
+	lid := types.NewJID("900002", types.HiddenUserServer)
+	if err := d.LIDs.PutLIDMapping(ctx, lid, pn); err != nil {
+		t.Fatal(err)
+	}
+	info := &waE2E.ContextInfo{StanzaID: proto.String("QUOTED"), Participant: proto.String(types.NewADJID(lid.User, types.LIDDomain, 7).String()), RemoteJID: proto.String("120000@g.us")}
+	cases := []struct {
+		name string
+		raw  *waE2E.Message
+	}{
+		{"text", &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("hello"), ContextInfo: info}}},
+		{"image", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: info}}},
+		{"video", &waE2E.Message{VideoMessage: &waE2E.VideoMessage{ContextInfo: info}}},
+		{"audio", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{ContextInfo: info}}},
+		{"document", &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{ContextInfo: info}}},
+		{"sticker", &waE2E.Message{StickerMessage: &waE2E.StickerMessage{ContextInfo: info}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := messageFixture("EVENT", d.GetJID(), tc.raw)
+			got, err := c.NormalizeEvent(ctx, m)
+			if err != nil || len(got) != 1 || got[0].Text == nil || got[0].Text.ReplyTo == nil {
+				t.Fatalf("missing reply: events=%+v err=%v", got, err)
+			}
+			want := domain.MessageRef{Platform: domain.WhatsApp, Chat: "120000@g.us", Author: pn.String(), ID: "QUOTED", Device: pn.String()}
+			if *got[0].Text.ReplyTo != want || got[0].Validate() != nil {
+				t.Fatalf("reply=%+v want=%+v", got[0].Text.ReplyTo, want)
+			}
+			var envelope rawEnvelope
+			if json.Unmarshal(got[0].Raw, &envelope) != nil {
+				t.Fatal("invalid raw envelope")
+			}
+			var original waE2E.Message
+			if proto.Unmarshal(envelope.Payload, &original) != nil || !proto.Equal(&original, tc.raw) {
+				t.Fatal("raw payload changed")
+			}
+			again, err := c.NormalizeEvent(ctx, m)
+			if err != nil || len(again) != 1 || string(again[0].Raw) != string(got[0].Raw) || again[0].Key != got[0].Key || again[0].Version != got[0].Version {
+				t.Fatal("normalization is not deterministic")
+			}
+		})
+	}
+}
+
+func TestNormalizeReplyRejectsUnsafeReferences(t *testing.T) {
+	ctx := context.Background()
+	d := deviceFixture(t, true)
+	c, err := New(ctx, d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		info *waE2E.ContextInfo
+	}{
+		{"missing participant", &waE2E.ContextInfo{StanzaID: proto.String("QUOTED")}},
+		{"missing stanza", &waE2E.ContextInfo{Participant: proto.String("15550000002@s.whatsapp.net")}},
+		{"cross chat", &waE2E.ContextInfo{StanzaID: proto.String("QUOTED"), Participant: proto.String("15550000002@s.whatsapp.net"), RemoteJID: proto.String("other@g.us")}},
+		{"invalid participant", &waE2E.ContextInfo{StanzaID: proto.String("QUOTED"), Participant: proto.String("120000@g.us")}},
+		{"invalid remote", &waE2E.ContextInfo{StanzaID: proto.String("QUOTED"), Participant: proto.String("15550000002@s.whatsapp.net"), RemoteJID: proto.String("invalid")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("hello"), ContextInfo: tc.info}}
+			got, err := c.NormalizeEvent(ctx, messageFixture("EVENT", d.GetJID(), raw))
+			if err != nil || len(got) != 1 || got[0].Text == nil || got[0].Text.ReplyTo != nil {
+				t.Fatalf("unsafe reply: events=%+v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestNormalizeReplyDirectChat(t *testing.T) {
+	ctx := context.Background()
+	d := deviceFixture(t, true)
+	c, err := New(ctx, d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := types.NewJID("15550000002", types.DefaultUserServer)
+	for _, tc := range []struct {
+		name        string
+		participant string
+		want        bool
+	}{
+		{"peer", chat.String(), true},
+		{"owner", d.GetJID().String(), true},
+		{"unrelated", "15550000003@s.whatsapp.net", false},
+		{"missing", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &waE2E.ContextInfo{StanzaID: proto.String("QUOTED"), Participant: proto.String(tc.participant)}
+			raw := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("hello"), ContextInfo: info}}
+			m := messageFixture("EVENT", chat, raw)
+			m.Info.Chat = chat
+			m.Info.IsGroup = false
+			got, err := c.NormalizeEvent(ctx, m)
+			if err != nil || len(got) != 1 || got[0].Text == nil || (got[0].Text.ReplyTo != nil) != tc.want {
+				t.Fatalf("reply: events=%+v err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestNormalizeOwnerOtherDeviceAndCanonicalMappedIdentity(t *testing.T) {
 	d := deviceFixture(t, true)
 	c, err := New(context.Background(), d, Options{})
