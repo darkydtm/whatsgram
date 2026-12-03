@@ -151,7 +151,7 @@ func textContent(chat string, message *models.Message, text string, entities []m
 		}
 		content.Entities = append(content.Entities, domain.TextEntity{Kind: string(entity.Type), StartUTF16: entity.Offset, LengthUTF16: entity.Length, URL: entity.URL, Mention: mention})
 	}
-	if reply := message.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID > 0 && reply.ID > 0 && reply.Chat.ID == message.Chat.ID && reply.SenderChat == nil {
+	if reply := message.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID > 0 && reply.ID > 0 && reply.Chat.ID == message.Chat.ID && reply.SenderChat == nil && reply.ForumTopicCreated == nil && (message.MessageThreadID == 0 || reply.ID != message.MessageThreadID) && (reply.MessageThreadID == 0 || reply.ID != reply.MessageThreadID) {
 		content.ReplyTo = &domain.MessageRef{Platform: domain.Telegram, Chat: chat, Author: strconv.FormatInt(reply.From.ID, 10), ID: strconv.Itoa(reply.ID)}
 	}
 	return content

@@ -139,6 +139,29 @@ func TestNormalizePreservesTelegramThreadID(t *testing.T) {
 	}
 }
 
+func TestNormalizeForumTopicRootIsNotReply(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		replyID string
+	}{
+		{"topic root", `"message_thread_id":42,"reply_to_message":{"message_id":42,"from":{"id":99},"chat":{"id":-10042},"forum_topic_created":{"name":"topic","icon_color":1}}`, ""},
+		{"implicit topic root", `"reply_to_message":{"message_id":42,"message_thread_id":42,"is_topic_message":true,"from":{"id":99},"chat":{"id":-10042}}`, ""},
+		{"regular topic reply", `"message_thread_id":42,"reply_to_message":{"message_id":43,"message_thread_id":42,"is_topic_message":true,"from":{"id":99},"chat":{"id":-10042}}`, "43"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(`{"update_id":102,"message":{"message_id":56,"date":100,"from":{"id":12},"chat":{"id":-10042},"text":"hello",` + tc.message + `}}`)
+			e, err := Normalize(testConfig("http://fixture"), raw, "epoch")
+			if err != nil || e.Text == nil || e.TelegramThreadID != 42 {
+				t.Fatalf("normalization failed: event=%+v error=%v", e, err)
+			}
+			if tc.replyID == "" && e.Text.ReplyTo != nil || tc.replyID != "" && (e.Text.ReplyTo == nil || e.Text.ReplyTo.ID != tc.replyID) {
+				t.Fatalf("reply = %+v, want %q", e.Text.ReplyTo, tc.replyID)
+			}
+		})
+	}
+}
+
 func TestNormalizeExtractsTelegramThreadIDFromReply(t *testing.T) {
 	raw := json.RawMessage(`{"update_id":102,"message":{"message_id":56,"date":100,"from":{"id":12},"chat":{"id":-10042},"text":"reply in topic","reply_to_message":{"message_id":42,"message_thread_id":42,"from":{"id":99},"chat":{"id":-10042}}}}`)
 	e, err := Normalize(testConfig("http://fixture"), raw, "epoch")

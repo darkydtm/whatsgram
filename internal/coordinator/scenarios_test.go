@@ -658,7 +658,7 @@ func TestScenario9_RateLimit429AndBackoffRecovery(t *testing.T) {
 	if err := st.BeginSend(ctx, redelivery.ID, redelivery.LeaseToken, future); err != nil {
 		t.Fatalf("BeginSend failed: %v", err)
 	}
-	res, err := coord.sendWhatsApp(ctx, redelivery)
+	res, err := coord.sendWhatsApp(ctx, redelivery, false)
 	if err != nil {
 		t.Fatalf("sendWhatsApp failed: %v", err)
 	}
@@ -715,7 +715,7 @@ func TestScenario10_RestartWithPendingDeliveriesAndActiveLeases(t *testing.T) {
 	if err := st.BeginSend(ctx, d2.ID, d2.LeaseToken, future); err != nil {
 		t.Fatalf("BeginSend failed: %v", err)
 	}
-	res, err := coord2.sendWhatsApp(ctx, d2)
+	res, err := coord2.sendWhatsApp(ctx, d2, false)
 	if err != nil {
 		t.Fatalf("sendWhatsApp failed: %v", err)
 	}
@@ -754,7 +754,7 @@ func TestScenario11_FailAfterSendBeforeCommit(t *testing.T) {
 		t.Fatalf("BeginSend failed: %v", err)
 	}
 
-	_, err = coord.sendWhatsApp(ctx, d)
+	_, err = coord.sendWhatsApp(ctx, d, false)
 	if err != nil {
 		t.Fatalf("sendWhatsApp failed: %v", err)
 	}

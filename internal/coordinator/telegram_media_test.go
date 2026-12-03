@@ -32,18 +32,47 @@ func TestWhatsAppMediaReplyAndUnavailableFallback(t *testing.T) {
 		Media: &domain.MediaRef{Kind: domain.MediaVoice},
 		Text:  &domain.TextContent{ReplyTo: ref}, RawPayload: []byte(`{"file_id":"voice"}`),
 	}
-	if _, err := coord.sendWhatsApp(context.Background(), delivery); err != nil {
+	if _, err := coord.sendWhatsApp(context.Background(), delivery, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(waPort.sentMedia) != 1 || waPort.sentMedia[0].ReplyTo == nil || waPort.sentMedia[0].ReplyTo.ID != ref.ID || waPort.sentMedia[0].WhatsAppSendID != "reserved-id" {
 		t.Fatalf("media reply was not sent with its target and reserved ID: %+v", waPort.sentMedia)
 	}
 	delivery.Text = &domain.TextContent{Text: "[Reply to an unavailable message]\n"}
-	if _, err := coord.sendWhatsApp(context.Background(), delivery); err != nil {
+	if _, err := coord.sendWhatsApp(context.Background(), delivery, false); err != nil {
 		t.Fatal(err)
 	}
-	if len(waPort.sentMedia) != 2 || waPort.sentMedia[1].Media.Kind != domain.MediaDocument || waPort.sentMedia[1].Media.Caption != delivery.Text.Text || waPort.sentMedia[1].WhatsAppSendID != "reserved-id" {
+	if len(waPort.sentMedia) != 2 || waPort.sentMedia[1].Media.Kind != domain.MediaVoice {
+		t.Fatalf("ordinary media text changed media kind: %+v", waPort.sentMedia)
+	}
+	if _, err := coord.sendWhatsApp(context.Background(), delivery, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(waPort.sentMedia) != 3 || waPort.sentMedia[2].Media.Kind != domain.MediaDocument || waPort.sentMedia[2].Media.Caption != delivery.Text.Text || waPort.sentMedia[2].WhatsAppSendID != "reserved-id" {
 		t.Fatalf("captionless fallback was not sent as one reserved document: %+v", waPort.sentMedia)
+	}
+}
+
+func TestUnresolvedReplyLabelInCaptionDoesNotChangeMediaKind(t *testing.T) {
+	coord, st, _, waPort, _ := setupTestEnvironment(t)
+	ctx := context.Background()
+	setupActiveChat(t, coord, st, "15550001111@s.whatsapp.net", -10012345, 5)
+	raw := json.RawMessage(`{"update_id":77,"message":{"message_id":9,"message_thread_id":5,"date":100,"from":{"id":42},"chat":{"id":-10012345,"type":"supergroup"},"caption":"[Reply to an unavailable message]\nordinary text","voice":{"file_id":"voice","file_unique_id":"u","duration":3,"mime_type":"audio/ogg","file_size":512}}}`)
+	event, err := telegram.Normalize(coord.cfg.Telegram, raw, "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Accept(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(waPort.sentMedia) != 1 || waPort.sentMedia[0].Media.Kind != domain.MediaVoice {
+		t.Fatalf("ordinary caption changed media kind: %+v", waPort.sentMedia)
 	}
 }
 
@@ -117,7 +146,7 @@ func TestTelegramMediaReachesWhatsApp(t *testing.T) {
 				t.Fatalf("envelope lost the telegram file id: %s", delivery.RawPayload)
 			}
 
-			if _, err := coord.sendWhatsApp(ctx, delivery); err != nil {
+			if _, err := coord.sendWhatsApp(ctx, delivery, false); err != nil {
 				t.Fatalf("send to whatsapp: %v", err)
 			}
 			waPort.mu.Lock()

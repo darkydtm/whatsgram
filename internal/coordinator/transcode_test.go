@@ -69,7 +69,7 @@ func TestTelegramVoiceIsTranscodedBeforeWhatsApp(t *testing.T) {
 	ctx := context.Background()
 	delivery := boundVoiceDelivery(t, coord, st, ctx)
 
-	if _, err := coord.sendWhatsApp(ctx, delivery); err != nil {
+	if _, err := coord.sendWhatsApp(ctx, delivery, false); err != nil {
 		t.Fatalf("send to whatsapp: %v", err)
 	}
 
@@ -88,7 +88,7 @@ func TestFailedTranscodeStillDeliversOriginal(t *testing.T) {
 	ctx := context.Background()
 	delivery := boundVoiceDelivery(t, coord, st, ctx)
 
-	if _, err := coord.sendWhatsApp(ctx, delivery); err != nil {
+	if _, err := coord.sendWhatsApp(ctx, delivery, false); err != nil {
 		t.Fatalf("send to whatsapp: %v", err)
 	}
 

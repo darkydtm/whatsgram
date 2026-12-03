@@ -1156,11 +1156,14 @@ func TestCrossPlatformReplyMapping(t *testing.T) {
 	if err := st.DB().QueryRowContext(ctx, "SELECT id,payload FROM bridge_outbox ORDER BY id DESC LIMIT 1").Scan(&deliveryID, &payload); err != nil {
 		t.Fatal(err)
 	}
-	var deferred domain.Delivery
+	var deferred map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &deferred); err != nil {
 		t.Fatal(err)
 	}
-	deferred.ReplyDeadline = time.Now().Add(-time.Second)
+	deferred["ReplyDeadline"], err = json.Marshal(time.Now().Add(-time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload, err = json.Marshal(deferred)
 	if err != nil {
 		t.Fatal(err)

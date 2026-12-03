@@ -61,6 +61,7 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 		return notConnErr
 	}
 
+	unresolvedReply := false
 	if delivery.Text != nil && delivery.Text.ReplyTo != nil {
 		content, pending, resolveErr := c.resolveReplyTo(ctx, delivery.Platform, *delivery.Text)
 		if resolveErr != nil {
@@ -79,6 +80,7 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 				State: "pending", ErrorClass: domain.Transient, AvailableAt: availableAt,
 			}, now)
 		}
+		unresolvedReply = content.ReplyTo == nil
 		delivery.Text = &content
 	}
 
@@ -97,7 +99,7 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 	case domain.Telegram:
 		sendResult, sendErr = c.sendTelegram(ctx, delivery)
 	case domain.WhatsApp:
-		sendResult, sendErr = c.sendWhatsApp(ctx, delivery)
+		sendResult, sendErr = c.sendWhatsApp(ctx, delivery, unresolvedReply)
 	default:
 		sendErr = domain.AdapterError{
 			Class: domain.Permanent,
@@ -585,7 +587,7 @@ func (c *Coordinator) transcodeForWhatsApp(ctx context.Context, ref domain.Media
 	return body, out, true
 }
 
-func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery) (domain.SendResult, error) {
+func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery, unresolvedReply bool) (domain.SendResult, error) {
 	switch delivery.Kind {
 	case "message.create":
 		content := domain.TextContent{}
@@ -612,7 +614,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 						sendID = c.waPort.AllocateSendID()
 					}
 					c.recordBridgeSend(sendID)
-					if strings.HasPrefix(content.Text, "[Reply to an unavailable message]\n") && (mediaOut.Kind == domain.MediaAudio || mediaOut.Kind == domain.MediaVoice || mediaOut.Kind == domain.MediaSticker) {
+					if unresolvedReply && (mediaOut.Kind == domain.MediaAudio || mediaOut.Kind == domain.MediaVoice || mediaOut.Kind == domain.MediaSticker) {
 						mediaOut.Kind = domain.MediaDocument
 					}
 					mediaOut.Caption = content.Text
