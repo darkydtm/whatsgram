@@ -529,6 +529,92 @@ func TestSendMediaGroupOverBudgetIsSplittable(t *testing.T) {
 	}
 }
 
+func TestSendMediaGroupQueuedUploadRespectsRateLimit(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	secondSent := make(chan struct{}, 1)
+	secondRights := make(chan struct{})
+	var uploads, rights atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if initialization(w, r) {
+			if r.URL.Path == "/bot"+testToken+"/getChatMember" && rights.Add(1) == 3 {
+				close(secondRights)
+			}
+			return
+		}
+		if uploads.Add(1) == 1 {
+			close(started)
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":30}}`)
+			return
+		}
+		secondSent <- struct{}{}
+		writeOK(w, `[{"message_id":1,"chat":{"id":-10042},"from":{"id":901}},{"message_id":2,"chat":{"id":-10042},"from":{"id":901}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(testConfig(srv.URL), srv.Client(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.SetLimiterIntervals(0, 0)
+	request := domain.SendMediaGroupRequest{TelegramTopic: domain.TopicRef{ChatID: -10042}, Items: []domain.SendMediaGroupItem{
+		{MemberID: "a", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: []byte("a")},
+		{MemberID: "b", Media: domain.MediaRef{Kind: domain.MediaDocument}, Data: []byte("b")},
+	}}
+	firstDone := make(chan error, 1)
+	go func() { _, err := c.SendMediaGroup(context.Background(), request); firstDone <- err }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("first upload did not start")
+	}
+	c.limiter.mu.Lock()
+	firstWait := c.limiter.lastChatSend
+	c.limiter.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	secondDone := make(chan error, 1)
+	go func() { _, err := c.SendMediaGroup(ctx, request); secondDone <- err }()
+	select {
+	case <-secondRights:
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-firstDone
+		t.Fatal("second upload did not reach rights check")
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		c.limiter.mu.Lock()
+		passed := c.limiter.lastChatSend.After(firstWait)
+		c.limiter.mu.Unlock()
+		if passed {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	if err := <-firstDone; err == nil {
+		t.Fatal("first upload did not return the rate limit error")
+	}
+	select {
+	case <-secondSent:
+		cancel()
+		<-secondDone
+		t.Fatal("queued upload sent during rate limit backoff")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	if err := <-secondDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued upload did not stop on cancellation: %v", err)
+	}
+}
+
 func TestSendMediaGroupSerializesUploadsAcrossClients(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
