@@ -516,15 +516,15 @@ func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGro
 		c.mu.Unlock()
 		return domain.SendMediaGroupResult{}, err
 	}
-	if err := c.limiter.wait(ctx, true); err != nil {
-		return domain.SendMediaGroupResult{}, err
-	}
 	select {
 	case mediaGroupUploadSlot <- struct{}{}:
 	case <-ctx.Done():
 		return domain.SendMediaGroupResult{}, ctx.Err()
 	}
 	defer func() { <-mediaGroupUploadSlot }()
+	if err := c.limiter.wait(ctx, true); err != nil {
+		return domain.SendMediaGroupResult{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return domain.SendMediaGroupResult{}, err
 	}
