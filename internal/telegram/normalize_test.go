@@ -113,6 +113,21 @@ func TestNormalizePreservesAuthorizedNativeTextAndStableVersion(t *testing.T) {
 	}
 }
 
+func TestNormalizeMediaGroup(t *testing.T) {
+	raw := json.RawMessage(`{"update_id":41,"message":{"message_id":8,"date":100,"from":{"id":12},"chat":{"id":-10042},"media_group_id":"album","photo":[{"file_id":"file","file_unique_id":"unique","width":1,"height":1}],"reply_to_message":{"message_id":6,"date":90,"from":{"id":20},"chat":{"id":-10042}}}}`)
+	e, err := Normalize(testConfig("http://fixture"), raw, "epoch")
+	if err != nil || e.Validate() != nil || e.Group == nil || e.Group.ID != "album" || e.Group.Index != nil || e.Target == nil || e.Target.ID != "8" || e.Text == nil || e.Text.ReplyTo == nil || e.Text.ReplyTo.ID != "6" {
+		t.Fatal("media group identity or reply lost")
+	}
+	for _, group := range []string{"", "bad\\u0000id"} {
+		payload := bytes.Replace(raw, []byte(`"album"`), []byte(`"`+group+`"`), 1)
+		standalone, err := Normalize(testConfig("http://fixture"), payload, "epoch")
+		if err != nil || standalone.Kind != domain.MessageCreate || standalone.Group != nil {
+			t.Fatal("invalid group must remain standalone")
+		}
+	}
+}
+
 func TestNormalizePreservesTelegramThreadID(t *testing.T) {
 	raw := json.RawMessage(`{"update_id":101,"message":{"message_id":55,"message_thread_id":42,"date":100,"from":{"id":12},"chat":{"id":-10042},"text":"hello from topic"}}`)
 	e, err := Normalize(testConfig("http://fixture"), raw, "epoch")

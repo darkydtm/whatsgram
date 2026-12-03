@@ -438,8 +438,17 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 		e.Text = &domain.TextContent{Text: "🏷 Sticker"}
 	} else {
 		e.Text = textContent(body)
+		if e.Text == nil && body.GetAlbumMessage() != nil {
+			return nil, nil
+		}
 		if e.Text == nil {
 			e.Kind, metadata.Reason = "unsupported", "message-type"
+		}
+	}
+	if e.Kind == domain.MessageCreate && e.Media != nil && body != nil {
+		e.Group, err = c.albumGroup(ctx, body.GetMessageContextInfo().GetMessageAssociation(), chat, author, info.IsFromMe)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if e.Kind == domain.MessageCreate && body != nil && forwardContext(body).GetIsForwarded() {
@@ -453,6 +462,49 @@ func (c *Client) normalizeMessage(ctx context.Context, message *events.Message) 
 		return nil, adapterError(domain.Permanent, "invalid_target")
 	}
 	return []domain.Event{e}, nil
+}
+
+func (c *Client) albumGroup(ctx context.Context, association *waE2E.MessageAssociation, chat, author types.JID, fromMe bool) (*domain.MessageGroup, error) {
+	if association == nil || association.GetAssociationType() != waE2E.MessageAssociation_MEDIA_ALBUM {
+		return nil, nil
+	}
+	key := association.GetParentMessageKey()
+	if key == nil || !validID(key.GetID()) || (key.FromMe != nil && key.GetFromMe() != fromMe) {
+		return nil, nil
+	}
+	if key.GetRemoteJID() != "" {
+		remote, err := types.ParseJID(key.GetRemoteJID())
+		if err != nil || remote.IsEmpty() {
+			return nil, nil
+		}
+		remote, err = c.canonical(ctx, remote)
+		if err != nil {
+			return nil, err
+		}
+		if remote != chat {
+			return nil, nil
+		}
+	}
+	if key.GetParticipant() != "" {
+		participant, err := types.ParseJID(key.GetParticipant())
+		if err != nil || participant.IsEmpty() {
+			return nil, nil
+		}
+		participant, err = c.canonical(ctx, participant)
+		if err != nil {
+			return nil, err
+		}
+		if participant != author {
+			return nil, nil
+		}
+	} else if !(key.FromMe != nil && key.GetFromMe() && fromMe) && !(key.FromMe != nil && !key.GetFromMe() && !fromMe && chat == author) {
+		return nil, nil
+	}
+	group := &domain.MessageGroup{ID: key.GetID(), Index: association.MessageIndex}
+	if group.Validate() != nil {
+		return nil, nil
+	}
+	return group, nil
 }
 
 func (c *Client) targetFromKey(ctx context.Context, chat, actor types.JID, key *waCommon.MessageKey) (*domain.MessageRef, error) {

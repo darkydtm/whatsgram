@@ -111,18 +111,24 @@ func Normalize(cfg config.Telegram, raw json.RawMessage, epoch string) (domain.E
 				}
 			}
 		}
+		if e.Kind == domain.MessageCreate && e.Media != nil && message.MediaGroupID != "" {
+			group := &domain.MessageGroup{ID: message.MediaGroupID}
+			if group.Validate() == nil {
+				e.Group = group
+			}
+		}
 		var native map[string]json.RawMessage
 		_ = json.Unmarshal(wire[field], &native)
 		meta.ForwardOrigin, meta.Reply, meta.Entities = native["forward_origin"], native["reply_to_message"], native["entities"]
 		if meta.Admission == "allowed" && commandLike(message) {
-			e.Kind, e.Text = "telegram.command", nil
+			e.Kind, e.Text, e.Group = "telegram.command", nil, nil
 		}
 	} else {
 		e, meta = normalizeState(cfg, update, e, meta)
 	}
 	result := finish(e, meta)
 	if result.Validate() != nil {
-		e.Kind, e.Target, e.Text = "telegram.invalid", nil, nil
+		e.Kind, e.Target, e.Text, e.Group = "telegram.invalid", nil, nil, nil
 		meta.Admission, meta.Reason = "quarantined", "invalid_payload"
 		return finish(e, meta), nil
 	}

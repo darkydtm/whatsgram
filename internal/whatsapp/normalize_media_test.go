@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/darkydtm/whatsgram/internal/domain"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
@@ -110,6 +111,50 @@ func TestNormalizeAllMediaBodies(t *testing.T) {
 				t.Fatalf("event with media does not validate: %v", e.Validate())
 			}
 		})
+	}
+}
+
+func TestNormalizeAlbumAssociation(t *testing.T) {
+	c, err := New(context.Background(), deviceFixture(t, true), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := types.NewJID("15550000003", types.DefaultUserServer)
+	cases := []struct {
+		name      string
+		key       *waCommon.MessageKey
+		kind      waE2E.MessageAssociation_AssociationType
+		index     *int32
+		wantGroup bool
+	}{
+		{"valid", &waCommon.MessageKey{ID: proto.String("ALBUM"), RemoteJID: proto.String("120000@g.us"), Participant: proto.String(actor.String())}, waE2E.MessageAssociation_MEDIA_ALBUM, proto.Int32(0), true},
+		{"no-index", &waCommon.MessageKey{ID: proto.String("ALBUM"), Participant: proto.String(actor.String())}, waE2E.MessageAssociation_MEDIA_ALBUM, nil, true},
+		{"cross-chat", &waCommon.MessageKey{ID: proto.String("ALBUM"), RemoteJID: proto.String("other@g.us"), Participant: proto.String(actor.String())}, waE2E.MessageAssociation_MEDIA_ALBUM, nil, false},
+		{"other-author", &waCommon.MessageKey{ID: proto.String("ALBUM"), Participant: proto.String("15550000004@s.whatsapp.net")}, waE2E.MessageAssociation_MEDIA_ALBUM, nil, false},
+		{"missing-author", &waCommon.MessageKey{ID: proto.String("ALBUM")}, waE2E.MessageAssociation_MEDIA_ALBUM, nil, false},
+		{"missing-id", &waCommon.MessageKey{Participant: proto.String(actor.String())}, waE2E.MessageAssociation_MEDIA_ALBUM, nil, false},
+		{"negative-index", &waCommon.MessageKey{ID: proto.String("ALBUM"), Participant: proto.String(actor.String())}, waE2E.MessageAssociation_MEDIA_ALBUM, proto.Int32(-1), false},
+		{"other-type", &waCommon.MessageKey{ID: proto.String("ALBUM"), Participant: proto.String(actor.String())}, waE2E.MessageAssociation_BOT_PLUGIN, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{AssociationType: &tc.kind, ParentMessageKey: tc.key, MessageIndex: tc.index}}}
+			got, err := c.NormalizeEvent(context.Background(), messageFixture("MEMBER", actor, raw))
+			if err != nil || len(got) != 1 || got[0].Validate() != nil {
+				t.Fatalf("normalize: %v, events: %d", err, len(got))
+			}
+			if (got[0].Group != nil) != tc.wantGroup {
+				t.Fatalf("group presence = %v", got[0].Group != nil)
+			}
+			if tc.wantGroup && (got[0].Group.ID != "ALBUM" || (got[0].Group.Index == nil) != (tc.index == nil) || (tc.index != nil && *got[0].Group.Index != *tc.index)) {
+				t.Fatal("album identity or index lost")
+			}
+		})
+	}
+	header := &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{}}
+	got, err := c.NormalizeEvent(context.Background(), messageFixture("HEADER", actor, header))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("album header: %d events, %v", len(got), err)
 	}
 }
 
