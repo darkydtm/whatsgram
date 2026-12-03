@@ -304,6 +304,29 @@ type SendMediaRequest struct {
 	Data           []byte
 }
 
+type SendMediaGroupItem struct {
+	MemberID string
+	Media    MediaRef
+	Entities []TextEntity
+	Data     []byte
+	ReplyTo  *MessageRef
+}
+
+type SendMediaGroupRequest struct {
+	TelegramTopic TopicRef
+	Items         []SendMediaGroupItem
+}
+
+type SendMediaGroupPart struct {
+	MemberID string
+	Part     DeliveredPart
+}
+
+type SendMediaGroupResult struct {
+	Parts      []SendMediaGroupPart
+	AcceptedAt time.Time
+}
+
 const (
 	RolePrimary         = "primary"
 	RoleMedia           = "media"
@@ -358,6 +381,7 @@ type TelegramPort interface {
 	SendText(context.Context, SendTextRequest) (SendResult, error)
 	SendPhoto(context.Context, SendPhotoRequest) (SendResult, error)
 	SendMedia(context.Context, SendMediaRequest) (SendResult, error)
+	SendMediaGroup(context.Context, SendMediaGroupRequest) (SendMediaGroupResult, error)
 	EditText(context.Context, MessageRef, TextContent) error
 	Delete(context.Context, MessageRef) error
 	SetOwnReaction(context.Context, MessageRef, string) error

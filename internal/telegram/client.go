@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -412,6 +413,117 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		part.Capabilities = domain.CanDelete | domain.CanReact | domain.CanPin
 	}
 	return domain.SendResult{Parts: []domain.DeliveredPart{part}, AcceptedAt: time.Now().UTC()}, nil
+}
+
+func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGroupRequest) (domain.SendMediaGroupResult, error) {
+	invalid := func() (domain.SendMediaGroupResult, error) {
+		return domain.SendMediaGroupResult{}, adapterError(domain.Permanent, "invalid_target")
+	}
+	if request.TelegramTopic.ChatID != c.cfg.ChatID || !c.validTarget(request.TelegramTopic) || len(request.Items) < 2 || len(request.Items) > 10 {
+		return invalid()
+	}
+	params := &bot.SendMediaGroupParams{ChatID: c.cfg.ChatID, MessageThreadID: int(request.TelegramTopic.ThreadID)}
+	memberIDs := make(map[string]bool, len(request.Items))
+	var groupKind domain.MediaKind
+	var replyID int
+	total := 0
+	for i, item := range request.Items {
+		kind := item.Media.Kind
+		category := kind
+		if kind == domain.MediaPhoto || kind == domain.MediaVideo {
+			category = domain.MediaPhoto
+		} else if kind != domain.MediaAudio && kind != domain.MediaDocument {
+			return invalid()
+		}
+		if i == 0 {
+			groupKind = category
+		}
+		limit := maxUploadBytes
+		if kind == domain.MediaPhoto {
+			limit = maxPhotoBytes
+		}
+		if category != groupKind || item.MemberID == "" || len(item.MemberID) > 512 || memberIDs[item.MemberID] || item.Media.Validate() != nil || len(item.Data) == 0 || len(item.Data) > limit || len(item.Data) > maxUploadBytes-total || utf16Length(item.Media.Caption) > maxCaptionUnits || (domain.TextContent{Text: item.Media.Caption, Entities: item.Entities}).Validate() != nil {
+			return invalid()
+		}
+		memberIDs[item.MemberID] = true
+		total += len(item.Data)
+		currentReply := 0
+		if item.ReplyTo != nil {
+			chat, message, err := c.target(*item.ReplyTo)
+			if err != nil || chat != c.cfg.ChatID {
+				return invalid()
+			}
+			currentReply = message
+		}
+		if i == 0 {
+			replyID = currentReply
+		} else if currentReply != replyID {
+			return invalid()
+		}
+		filename := filepath.Base(item.Media.FileName)
+		if filename == "." || filename == "" {
+			filename = "file" + extensionFor(item.Media.MimeType)
+		}
+		name := fmt.Sprintf("media%d-%s", i, filename)
+		attachment := bytes.NewReader(item.Data)
+		mediaName := "attach://" + name
+		entities := toTelegramEntities(item.Entities)
+		switch kind {
+		case domain.MediaPhoto:
+			params.Media = append(params.Media, &models.InputMediaPhoto{Media: mediaName, MediaAttachment: attachment, Caption: item.Media.Caption, CaptionEntities: entities})
+		case domain.MediaVideo:
+			params.Media = append(params.Media, &models.InputMediaVideo{Media: mediaName, MediaAttachment: attachment, Caption: item.Media.Caption, CaptionEntities: entities, Duration: int(item.Media.Duration.Seconds()), Width: item.Media.Width, Height: item.Media.Height, SupportsStreaming: true})
+		case domain.MediaAudio:
+			params.Media = append(params.Media, &models.InputMediaAudio{Media: mediaName, MediaAttachment: attachment, Caption: item.Media.Caption, CaptionEntities: entities, Duration: int(item.Media.Duration.Seconds())})
+		case domain.MediaDocument:
+			params.Media = append(params.Media, &models.InputMediaDocument{Media: mediaName, MediaAttachment: attachment, Caption: item.Media.Caption, CaptionEntities: entities})
+		}
+	}
+	if replyID != 0 {
+		params.ReplyParameters = &models.ReplyParameters{MessageID: replyID}
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.SendMediaGroupResult{}, err
+	}
+	id, err := c.ensureIdentity(ctx)
+	if err != nil {
+		return domain.SendMediaGroupResult{}, err
+	}
+	if err := c.verifyRights(ctx); err != nil {
+		c.mu.Lock()
+		c.ready = false
+		c.mu.Unlock()
+		return domain.SendMediaGroupResult{}, err
+	}
+	if err := c.limiter.wait(ctx, true); err != nil {
+		return domain.SendMediaGroupResult{}, err
+	}
+	messages, err := c.api.SendMediaGroup(ctx, params)
+	c.limiter.recordError(err)
+	if err != nil {
+		return domain.SendMediaGroupResult{}, classify(ctx, err, true)
+	}
+	uncertain := func() (domain.SendMediaGroupResult, error) {
+		return domain.SendMediaGroupResult{}, adapterError(domain.Uncertain, "uncertain")
+	}
+	if len(messages) != len(request.Items) {
+		return uncertain()
+	}
+	seen := make(map[int]bool, len(messages))
+	for _, message := range messages {
+		if message == nil || message.ID <= 0 || seen[message.ID] || message.Chat.ID != c.cfg.ChatID || message.From == nil || message.From.ID != id || (params.MessageThreadID > 0 && message.MessageThreadID != params.MessageThreadID) {
+			return uncertain()
+		}
+		seen[message.ID] = true
+	}
+	result := domain.SendMediaGroupResult{AcceptedAt: time.Now().UTC(), Parts: make([]domain.SendMediaGroupPart, len(messages))}
+	for i, message := range messages {
+		result.Parts[i] = domain.SendMediaGroupPart{MemberID: request.Items[i].MemberID, Part: domain.DeliveredPart{
+			Ref:  domain.MessageRef{Platform: domain.Telegram, Chat: strconv.FormatInt(c.cfg.ChatID, 10), Author: strconv.FormatInt(id, 10), ID: strconv.Itoa(message.ID)},
+			Role: domain.RolePrimary, BridgeOwned: true, Capabilities: domain.CanDelete | domain.CanReact | domain.CanEditCaption | domain.CanPin,
+		}}
+	}
+	return result, nil
 }
 
 func (c *Client) Pin(ctx context.Context, ref domain.MessageRef, pinned bool) error {

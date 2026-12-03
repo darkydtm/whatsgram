@@ -152,6 +152,10 @@ func (f *fakeTelegramPort) LastSentRequest() domain.SendTextRequest {
 	return f.sentRequests[len(f.sentRequests)-1]
 }
 
+func (f *fakeTelegramPort) SendMediaGroup(ctx context.Context, req domain.SendMediaGroupRequest) (domain.SendMediaGroupResult, error) {
+	return domain.SendMediaGroupResult{}, domain.ErrInvalid
+}
+
 func (f *fakeTelegramPort) SendMedia(ctx context.Context, req domain.SendMediaRequest) (domain.SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
