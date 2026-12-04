@@ -406,3 +406,31 @@ func TestNormalizeIgnoresStatusBroadcastAndNewsletters(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSelfLIDRetainsLegacyIdentity(t *testing.T) {
+	ctx := context.Background()
+	d := deviceFixture(t, true)
+	c, err := New(ctx, d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.LIDs = nil
+	self := d.LID.ToNonAD()
+	raw := &waE2E.Message{Conversation: proto.String("hello")}
+	m := messageFixture("SELF", self, raw)
+	m.Info.IsFromMe = true
+	got, err := c.NormalizeEvent(ctx, m)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("normalize: %v", err)
+	}
+	if got[0].Actor != self.String() || got[0].Target.Author != self.String() || !strings.Contains(got[0].Key, "/"+self.String()+"/") {
+		t.Fatalf("self LID identity changed: actor=%q target=%q key=%q", got[0].Actor, got[0].Target.Author, got[0].Key)
+	}
+	reply := &waE2E.ContextInfo{StanzaID: proto.String("SELF"), Participant: proto.String(self.String())}
+	for _, chat := range []types.JID{m.Info.Chat, types.NewJID("15550000002", types.DefaultUserServer)} {
+		ref, err := c.replyFromContext(ctx, chat, reply)
+		if err != nil || ref == nil || ref.Author != self.String() {
+			t.Fatalf("self LID reply = %#v, %v", ref, err)
+		}
+	}
+}

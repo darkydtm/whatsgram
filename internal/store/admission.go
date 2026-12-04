@@ -72,6 +72,15 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 			legacy.Group = nil
 			if legacyPayload, err := marshalEvent(legacy); err == nil && previous == fmt.Sprintf("%x", sha256.Sum256(legacyPayload)) {
 				digest = previous
+				var inFlight, pending int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE state IN ('leased','sending','uncertain','blocked','succeeded') OR send_started_at_ms IS NOT NULL), COUNT(*) FILTER (WHERE state='pending') FROM bridge_outbox WHERE inbox_id=?`, id).Scan(&inFlight, &pending); err != nil {
+					return domain.Admission{}, safe(err)
+				}
+				if inFlight == 0 && (previousState == "pending" || previousState == "leased" || (previousState == "done" && pending > 0)) {
+					if err := enrollAlbum(ctx, tx, e, id); err != nil {
+						return domain.Admission{}, err
+					}
+				}
 			}
 		}
 		if previous != digest && previousState != "done" && previousState != "quarantined" {
@@ -115,24 +124,28 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 		return domain.Admission{}, safe(err)
 	}
 	if e.Group != nil {
-		now := time.Now().UnixMilli()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO bridge_album(platform,remote_chat,remote_author,group_id,deadline_ms) VALUES (?,?,?,?,?) ON CONFLICT(platform,remote_chat,remote_author,group_id) DO NOTHING`, e.Source, e.Chat, e.Target.Author, e.Group.ID, now+1000); err != nil {
-			return domain.Admission{}, safe(err)
-		}
-		var order any
-		if e.Group.Index != nil {
-			order = int64(*e.Group.Index)
-		} else if e.Source == domain.Telegram {
-			if value, err := strconv.ParseInt(e.Target.ID, 10, 64); err == nil && value >= 0 {
-				order = value
-			}
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO bridge_album_member(inbox_id,album_id,late,source_order) SELECT ?,id,CASE WHEN ?>=deadline_ms THEN 1 ELSE 0 END,? FROM bridge_album WHERE platform=? AND remote_chat=? AND remote_author=? AND group_id=?`, id, now, order, e.Source, e.Chat, e.Target.Author, e.Group.ID)
-		if err != nil {
-			return domain.Admission{}, safe(err)
+		if err := enrollAlbum(ctx, tx, e, id); err != nil {
+			return domain.Admission{}, err
 		}
 	}
 	return domain.Admission{Inserted: true, InboxID: id}, nil
+}
+
+func enrollAlbum(ctx context.Context, tx *sql.Tx, e domain.Event, inboxID int64) error {
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO bridge_album(platform,remote_chat,remote_author,group_id,deadline_ms) VALUES (?,?,?,?,?) ON CONFLICT(platform,remote_chat,remote_author,group_id) DO NOTHING`, e.Source, e.Chat, e.Target.Author, e.Group.ID, now+1000); err != nil {
+		return safe(err)
+	}
+	var order any
+	if e.Group.Index != nil {
+		order = int64(*e.Group.Index)
+	} else if e.Source == domain.Telegram {
+		if value, err := strconv.ParseInt(e.Target.ID, 10, 64); err == nil && value >= 0 {
+			order = value
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO bridge_album_member(inbox_id,album_id,late,source_order) SELECT ?,id,CASE WHEN ?>=deadline_ms THEN 1 ELSE 0 END,? FROM bridge_album WHERE platform=? AND remote_chat=? AND remote_author=? AND group_id=? ON CONFLICT(inbox_id) DO NOTHING`, inboxID, now, order, e.Source, e.Chat, e.Target.Author, e.Group.ID)
+	return safe(err)
 }
 
 func evictQuarantined(ctx context.Context, tx *sql.Tx, needBytes int64, options Options) error {
