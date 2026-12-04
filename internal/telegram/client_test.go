@@ -62,9 +62,10 @@ func TestSendTextUsesSelectedClientAndNativeIdentity(t *testing.T) {
 			t.Errorf("incorrect text/topic encoding")
 		}
 		var reply struct {
-			MessageID int `json:"message_id"`
+			MessageID         int  `json:"message_id"`
+			AllowWithoutReply bool `json:"allow_sending_without_reply"`
 		}
-		if json.Unmarshal([]byte(r.FormValue("reply_parameters")), &reply) != nil || reply.MessageID != 5 {
+		if json.Unmarshal([]byte(r.FormValue("reply_parameters")), &reply) != nil || reply.MessageID != 5 || !reply.AllowWithoutReply {
 			t.Errorf("incorrect mapped reply")
 		}
 		writeOK(w, `{"message_id":33,"message_thread_id":7,"date":10,"chat":{"id":-10042,"type":"supergroup"},"from":{"id":901,"is_bot":true},"text":"<b>plain 😀</b>"}`)
@@ -310,10 +311,11 @@ func TestSendMediaReply(t *testing.T) {
 			t.Errorf("incorrect caption for %s", method)
 		}
 		var reply struct {
-			MessageID int `json:"message_id"`
+			MessageID         int  `json:"message_id"`
+			AllowWithoutReply bool `json:"allow_sending_without_reply"`
 		}
 		value := r.FormValue("reply_parameters")
-		if wantReply && (json.Unmarshal([]byte(value), &reply) != nil || reply.MessageID != 5) {
+		if wantReply && (json.Unmarshal([]byte(value), &reply) != nil || reply.MessageID != 5 || !reply.AllowWithoutReply) {
 			t.Errorf("incorrect reply parameters: %q", value)
 		} else if !wantReply && value != "" {
 			t.Errorf("unexpected reply parameters: %q", value)
@@ -392,9 +394,10 @@ func TestSendMediaGroup(t *testing.T) {
 					t.Error("incorrect topic")
 				}
 				var reply struct {
-					MessageID int `json:"message_id"`
+					MessageID         int  `json:"message_id"`
+					AllowWithoutReply bool `json:"allow_sending_without_reply"`
 				}
-				if json.Unmarshal([]byte(r.FormValue("reply_parameters")), &reply) != nil || reply.MessageID != 5 {
+				if json.Unmarshal([]byte(r.FormValue("reply_parameters")), &reply) != nil || reply.MessageID != 5 || !reply.AllowWithoutReply {
 					t.Error("incorrect reply")
 				}
 				var media []struct {

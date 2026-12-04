@@ -1180,6 +1180,60 @@ func TestCrossPlatformReplyMapping(t *testing.T) {
 	}
 }
 
+func TestCrossTopicReplyUsesUnavailableFallback(t *testing.T) {
+	coord, st, _, waPort, _ := setupTestEnvironment(t)
+	ctx := context.Background()
+	first := "15550007771@s.whatsapp.net"
+	second := "15550007772@s.whatsapp.net"
+	for i, jid := range []string{first, second} {
+		if err := st.DiscoverChat(ctx, domain.ChatCandidate{WhatsAppJID: jid, Title: "chat", Source: "test"}, -10012345); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.BindTopic(ctx, jid, domain.TopicRef{ChatID: -10012345, ThreadID: int64(25 + i), Generation: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := makeWhatsAppMessageEvent("cross-topic-original", first, first, false, "original")
+	if _, err := st.Accept(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := st.FindParts(ctx, *original.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target domain.MessageRef
+	for _, part := range parts {
+		if part.Ref.Platform == domain.Telegram {
+			target = part.Ref
+			break
+		}
+	}
+	if target.ID == "" {
+		t.Fatal("missing Telegram mapping")
+	}
+	reply := makeTelegramMessageEvent("cross-topic-reply", -10012345, 42, 26, "reply")
+	reply.Text.ReplyTo = &target
+	if _, err := st.Accept(ctx, reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.StepDelivery(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := waPort.LastSentRequest()
+	if sent.WhatsAppChat != second || sent.Content.ReplyTo != nil || !strings.Contains(sent.Content.Text, "[Reply to an unavailable message]") {
+		t.Fatalf("cross-topic reply was not marked unavailable: %+v", sent.Content)
+	}
+}
+
 func TestCrossPlatformReplyMappingReverse(t *testing.T) {
 	coord, st, tgPort, _, _ := setupTestEnvironment(t)
 	ctx := context.Background()

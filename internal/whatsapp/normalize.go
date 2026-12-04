@@ -39,6 +39,9 @@ type eventMetadata struct {
 
 func (c *Client) canonical(ctx context.Context, jid types.JID) (types.JID, error) {
 	jid = jid.ToNonAD()
+	if jid.Server == types.HiddenUserServer && jid == c.device.LID.ToNonAD() && !c.device.GetJID().IsEmpty() {
+		return c.device.GetJID().ToNonAD(), nil
+	}
 	if jid.Server == types.HiddenUserServer && c.device.LIDs != nil {
 		pn, err := c.device.LIDs.GetPNForLID(privateContext(ctx), jid)
 		if err != nil {
