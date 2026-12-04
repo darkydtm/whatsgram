@@ -36,9 +36,13 @@ func (c *Client) mutationTarget(ctx context.Context, ref domain.MessageRef, id s
 		if err != nil {
 			return chat, author, err
 		}
-		if canonical.IsEmpty() || canonical != account {
+		selfLID := c.device.LID.ToNonAD()
+		if canonical.IsEmpty() || (canonical != account && (selfLID.IsEmpty() || author.ToNonAD() != selfLID)) {
 			return chat, author, adapterError(domain.Permission, "permission_denied")
 		}
+	}
+	if selfLID := c.device.LID.ToNonAD(); !selfLID.IsEmpty() && author.ToNonAD() == selfLID {
+		author = c.device.GetJID().ToNonAD()
 	}
 	return chat, author, nil
 }

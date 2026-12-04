@@ -14,6 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
 
 func deviceFixture(t *testing.T, paired bool) *store.Device {
@@ -127,20 +128,52 @@ func TestSendTextUsesPersistedIDAndRealReplyProto(t *testing.T) {
 	}
 }
 
-func TestSendResultCanonicalizesLIDAuthor(t *testing.T) {
-	d := deviceFixture(t, true)
-	ctx := context.Background()
-	c, err := New(ctx, d, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.network = &fakeNetwork{Client: c.client, connected: true, response: whatsmeow.SendResponse{ID: "SAVED", Sender: d.LID}}
-	result, err := c.SendText(ctx, domain.SendTextRequest{OperationKey: "op", WhatsAppSendID: "SAVED", WhatsAppChat: "120000@g.us", Content: domain.TextContent{Text: "hello"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Parts) != 1 || result.Parts[0].Ref.Author != d.GetJID().ToNonAD().String() || result.Parts[0].Ref.Device != d.LID.String() {
-		t.Fatalf("sender was not canonicalized: %+v", result.Parts)
+func TestSendAndReceivedSelfLIDUseSameIdentity(t *testing.T) {
+	for _, mapped := range []bool{false, true} {
+		name := "unmapped"
+		if mapped {
+			name = "mapped"
+		}
+		t.Run(name, func(t *testing.T) {
+			d := deviceFixture(t, true)
+			ctx := context.Background()
+			c, err := New(ctx, d, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := d.LID.ToNonAD().String()
+			if mapped {
+				if err := d.LIDs.PutLIDMapping(ctx, d.LID, d.GetJID().ToNonAD()); err != nil {
+					t.Fatal(err)
+				}
+				want = d.GetJID().ToNonAD().String()
+			} else {
+				d.LIDs = nil
+			}
+			c.network = &fakeNetwork{Client: c.client, connected: true, response: whatsmeow.SendResponse{ID: "SAVED", Sender: d.LID}}
+			result, err := c.SendText(ctx, domain.SendTextRequest{OperationKey: "op", WhatsAppSendID: "SAVED", WhatsAppChat: "120000@g.us", Content: domain.TextContent{Text: "hello"}})
+			if err != nil || len(result.Parts) != 1 {
+				t.Fatalf("send result: %#v, %v", result.Parts, err)
+			}
+			sent := result.Parts[0].Ref
+			if sent.Author != want || sent.Device != d.LID.String() {
+				t.Fatalf("send author=%q device=%q", sent.Author, sent.Device)
+			}
+			m := messageFixture("SAVED", d.LID, &waE2E.Message{Conversation: proto.String("hello")})
+			m.Info.IsFromMe = true
+			received, err := c.NormalizeEvent(ctx, m)
+			if err != nil || len(received) != 1 || received[0].Target == nil {
+				t.Fatalf("receive: %#v, %v", received, err)
+			}
+			ref := received[0].Target
+			if ref.Platform != sent.Platform || ref.Chat != sent.Chat || ref.Author != sent.Author || ref.ID != sent.ID {
+				t.Fatalf("send and receive identities differ: %#v %#v", sent, *ref)
+			}
+			reply, err := c.replyFromContext(ctx, m.Info.Chat, &waE2E.ContextInfo{StanzaID: proto.String("SAVED"), Participant: proto.String(d.LID.String())})
+			if err != nil || reply == nil || reply.Author != sent.Author || reply.Chat != sent.Chat || reply.ID != sent.ID {
+				t.Fatalf("reply target differs from send: %#v, %v", reply, err)
+			}
+		})
 	}
 }
 

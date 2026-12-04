@@ -88,3 +88,40 @@ func TestRevokeAndReactionUseOriginalAuthorAndExactOperationID(t *testing.T) {
 		t.Fatal("mutation timeout may have applied")
 	}
 }
+
+func TestSelfLIDMutationPermissions(t *testing.T) {
+	ctx := context.Background()
+	d := deviceFixture(t, true)
+	now := time.Unix(2000, 0)
+	c, err := New(ctx, d, Options{Now: func() time.Time { return now }, LookupMessage: func(context.Context, domain.MessageRef) (MessageMetadata, error) {
+		return MessageMetadata{CreatedAt: now.Add(-time.Minute), Text: true}, nil
+	}, OperationTime: func(context.Context, string) (time.Time, error) { return now, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.LIDs = nil
+	f := &fakeNetwork{Client: c.client, connected: true, response: whatsmeow.SendResponse{ID: "EDIT"}}
+	c.network = f
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: "120000@g.us", Author: d.LID.String(), ID: "TARGET"}
+	if err := c.EditOwnText(ctx, ref, domain.TextContent{Text: "updated"}, "EDIT"); err != nil {
+		t.Fatalf("edit self LID: %v", err)
+	}
+	f.response.ID = "REVOKE"
+	if err := c.Revoke(ctx, ref, "REVOKE"); err != nil {
+		t.Fatalf("revoke self LID: %v", err)
+	}
+	if key := f.message.GetProtocolMessage().GetKey(); !key.GetFromMe() || key.GetID() != ref.ID {
+		t.Fatal("revoke did not target the self-authored message")
+	}
+	f.response.ID = "REACTION"
+	if err := c.SetOwnReaction(ctx, ref, "x", "REACTION"); err != nil {
+		t.Fatalf("react to self LID: %v", err)
+	}
+	if key := f.message.GetReactionMessage().GetKey(); !key.GetFromMe() || key.GetID() != ref.ID {
+		t.Fatal("reaction did not target the self-authored message")
+	}
+	ref.Author = "900002@lid"
+	if _, _, err := c.mutationTarget(ctx, ref, "OTHER", true); err == nil {
+		t.Fatal("other LID accepted as self")
+	}
+}
