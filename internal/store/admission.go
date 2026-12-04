@@ -67,8 +67,14 @@ func (s *Store) accept(ctx context.Context, tx *sql.Tx, e domain.Event) (domain.
 	var previous, previousState string
 	err = tx.QueryRowContext(ctx, "SELECT id,digest,state FROM bridge_inbox WHERE platform=? AND dedupe_key=?", e.Source, key).Scan(&id, &previous, &previousState)
 	if err == nil {
+		if previous != digest && e.Group != nil {
+			legacy := e
+			legacy.Group = nil
+			if legacyPayload, err := marshalEvent(legacy); err == nil && previous == fmt.Sprintf("%x", sha256.Sum256(legacyPayload)) {
+				digest = previous
+			}
+		}
 		if previous != digest && previousState != "done" && previousState != "quarantined" {
-
 			return domain.Admission{}, ErrConflict
 		}
 		return domain.Admission{InboxID: id}, nil

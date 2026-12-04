@@ -177,7 +177,7 @@ func (s *Store) FailDelivery(ctx context.Context, id int64, token string, decisi
 	if decision.State == "uncertain" && decision.ErrorClass != domain.Uncertain {
 		return ErrInvalid
 	}
-	if err := changed(tx.ExecContext(ctx, "UPDATE bridge_outbox SET state=?,available_at_ms=?,error_class=?,lease_token=NULL,lease_until_ms=NULL WHERE id=? AND state IN ('leased','sending') AND lease_token=? AND lease_until_ms>?", decision.State, decision.AvailableAt.UnixMilli(), decision.ErrorClass, id, token, fenceTime(now).UnixMilli())); err != nil {
+	if err := changed(tx.ExecContext(ctx, "UPDATE bridge_outbox SET state=CASE WHEN ?='pending' AND topic_generation<>(SELECT topic_generation FROM bridge_chat WHERE id=bridge_outbox.chat_id) THEN 'superseded' ELSE ? END,available_at_ms=?,error_class=?,lease_token=NULL,lease_until_ms=NULL WHERE id=? AND state IN ('leased','sending') AND lease_token=? AND lease_until_ms>?", decision.State, decision.State, decision.AvailableAt.UnixMilli(), decision.ErrorClass, id, token, fenceTime(now).UnixMilli())); err != nil {
 		return err
 	}
 	return safe(tx.Commit())

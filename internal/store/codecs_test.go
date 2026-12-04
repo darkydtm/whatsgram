@@ -70,3 +70,49 @@ func TestPrivatePersistenceRetainsPayloadAcrossReopen(t *testing.T) {
 		t.Fatal("effective text lost persisted data", err)
 	}
 }
+
+func TestEventGroupRoundTrip(t *testing.T) {
+	e := event("grouped")
+	index := int32(7)
+	e.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	e.Group = &domain.MessageGroup{ID: "album", Index: &index}
+	payload, err := marshalEvent(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got domain.Event
+	if err := json.Unmarshal(payload, &got); err != nil || !reflect.DeepEqual(got.Group, e.Group) {
+		t.Fatalf("group round trip = %#v, %v", got.Group, err)
+	}
+}
+
+func TestLegacyGroupedReplayKeepsOriginalAdmission(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	e := event("legacy")
+	e.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	admission, err := s.Accept(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var digest string
+	if err := s.db.QueryRowContext(ctx, "SELECT digest FROM bridge_inbox WHERE id=?", admission.InboxID).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	e.Group = &domain.MessageGroup{ID: "album"}
+	replay, err := s.Accept(ctx, e)
+	if err != nil || replay.Inserted || replay.InboxID != admission.InboxID {
+		t.Fatalf("legacy replay = %#v, %v", replay, err)
+	}
+	var after string
+	var members int
+	if err := s.db.QueryRowContext(ctx, "SELECT digest FROM bridge_inbox WHERE id=?", admission.InboxID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_album_member WHERE inbox_id=?", admission.InboxID).Scan(&members); err != nil {
+		t.Fatal(err)
+	}
+	if after != digest || members != 0 {
+		t.Fatal("legacy admission changed on replay")
+	}
+}

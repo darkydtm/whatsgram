@@ -449,7 +449,7 @@ func (s *Store) RecoverExpiredLeases(ctx context.Context, now time.Time) error {
 	defer tx.Rollback()
 	for _, query := range []string{
 		"UPDATE bridge_inbox SET state='pending',lease_token=NULL,lease_until_ms=NULL WHERE state='leased' AND lease_until_ms<=?",
-		"UPDATE bridge_outbox SET state=CASE WHEN send_started_at_ms IS NULL THEN 'pending' ELSE 'uncertain' END,lease_token=NULL,lease_until_ms=NULL WHERE state IN ('leased','sending') AND lease_until_ms<=?",
+		"UPDATE bridge_outbox SET state=CASE WHEN send_started_at_ms IS NOT NULL THEN 'uncertain' WHEN topic_generation<>(SELECT topic_generation FROM bridge_chat WHERE id=bridge_outbox.chat_id) THEN 'superseded' ELSE 'pending' END,lease_token=NULL,lease_until_ms=NULL WHERE state IN ('leased','sending') AND lease_until_ms<=?",
 		"UPDATE bridge_timer SET state='pending',lease_token=NULL,lease_until_ms=NULL WHERE state='leased' AND lease_until_ms<=?",
 	} {
 		if _, err := tx.ExecContext(ctx, query, now.UnixMilli()); err != nil {

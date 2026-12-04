@@ -20,7 +20,8 @@ type storedEvent struct {
 	OccurredAt       time.Time
 	Version          domain.SourceVersion
 	Text             *storedText
-	Media            *domain.MediaRef `json:",omitempty"`
+	Media            *domain.MediaRef     `json:",omitempty"`
+	Group            *domain.MessageGroup `json:",omitempty"`
 	Metadata         []byte
 	Raw              []byte
 	TelegramThreadID int64 `json:",omitempty"`
@@ -49,7 +50,7 @@ type storedDelivery struct {
 }
 
 func marshalEvent(e domain.Event) ([]byte, error) {
-	return json.Marshal(storedEvent{e.InboxID, e.Key, e.Source, e.Kind, e.Chat, e.Target, e.Actor, e.OccurredAt, e.Version, (*storedText)(e.Text), e.Media, e.Metadata, e.Raw, e.TelegramThreadID})
+	return json.Marshal(storedEvent{e.InboxID, e.Key, e.Source, e.Kind, e.Chat, e.Target, e.Actor, e.OccurredAt, e.Version, (*storedText)(e.Text), e.Media, e.Group, e.Metadata, e.Raw, e.TelegramThreadID})
 }
 
 func marshalText(text *domain.TextContent) ([]byte, error) {
