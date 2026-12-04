@@ -121,7 +121,7 @@ func TestMigrationsIdempotentRejectFutureAndChecksum(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_migration").Scan(&n); err != nil || n != 2 {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_migration").Scan(&n); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
 	for _, table := range []string{"bridge_chat", "bridge_message", "bridge_part", "bridge_source_state", "bridge_inbox", "bridge_outbox", "bridge_echo", "bridge_timer", "bridge_cursor"} {

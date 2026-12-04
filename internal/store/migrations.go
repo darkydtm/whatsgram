@@ -26,7 +26,11 @@ func bridgeMigrations() []migration {
 	if err != nil {
 		panic("missing embedded migration")
 	}
-	return []migration{{version: 1, sql: string(data)}, {version: 2, sql: string(albums)}}
+	members, err := migrationFiles.ReadFile("migrations/003-album-members.sql")
+	if err != nil {
+		panic("missing embedded migration")
+	}
+	return []migration{{version: 1, sql: string(data)}, {version: 2, sql: string(albums)}, {version: 3, sql: string(members)}}
 }
 func migrate(ctx context.Context, db *sql.DB, migrations []migration) error {
 	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS bridge_migration(version INTEGER PRIMARY KEY,checksum TEXT NOT NULL,applied_at_ms INTEGER NOT NULL)"); err != nil {
