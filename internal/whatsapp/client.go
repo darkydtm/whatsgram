@@ -558,7 +558,11 @@ func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (
 	if author.IsEmpty() {
 		author = c.device.GetJID()
 	}
-	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
+	canonicalAuthor, err := c.canonical(ctx, author)
+	if err != nil {
+		return domain.SendResult{}, domain.AdapterError{Class: domain.Uncertain, Code: "uncertain", Cause: err, MayHaveApplied: true}
+	}
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonicalAuthor.String(), ID: request.WhatsAppSendID, Device: author.String()}
 	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: textCapabilities()}
 	if part.Validate() != nil || resp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
@@ -660,7 +664,11 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 	if author.IsEmpty() {
 		author = c.device.GetJID()
 	}
-	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
+	canonicalAuthor, err := c.canonical(ctx, author)
+	if err != nil {
+		return domain.SendResult{}, domain.AdapterError{Class: domain.Uncertain, Code: "uncertain", Cause: err, MayHaveApplied: true}
+	}
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonicalAuthor.String(), ID: request.WhatsAppSendID, Device: author.String()}
 	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: mediaCapabilities()}
 	if part.Validate() != nil || sendResp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")
@@ -755,7 +763,11 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 	if author.IsEmpty() {
 		author = c.device.GetJID()
 	}
-	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: author.ToNonAD().String(), ID: request.WhatsAppSendID, Device: author.String()}
+	canonicalAuthor, err := c.canonical(ctx, author)
+	if err != nil {
+		return domain.SendResult{}, domain.AdapterError{Class: domain.Uncertain, Code: "uncertain", Cause: err, MayHaveApplied: true}
+	}
+	ref := domain.MessageRef{Platform: domain.WhatsApp, Chat: chat.String(), Author: canonicalAuthor.String(), ID: request.WhatsAppSendID, Device: author.String()}
 	part := domain.DeliveredPart{Ref: ref, Role: domain.RolePrimary, BridgeOwned: true, Capabilities: mediaCapabilities()}
 	if part.Validate() != nil || sendResp.ID != request.WhatsAppSendID {
 		return domain.SendResult{}, adapterError(domain.Uncertain, "uncertain")

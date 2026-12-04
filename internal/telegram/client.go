@@ -233,7 +233,7 @@ func (c *Client) SendText(ctx context.Context, request domain.SendTextRequest) (
 		if err != nil || chat != chatID {
 			return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 		}
-		params.ReplyParameters = &models.ReplyParameters{MessageID: message}
+		params.ReplyParameters = &models.ReplyParameters{MessageID: message, AllowSendingWithoutReply: true}
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.SendResult{}, err
@@ -287,7 +287,7 @@ func (c *Client) SendPhoto(ctx context.Context, request domain.SendPhotoRequest)
 		if err != nil || chat != chatID {
 			return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 		}
-		params.ReplyParameters = &models.ReplyParameters{MessageID: message}
+		params.ReplyParameters = &models.ReplyParameters{MessageID: message, AllowSendingWithoutReply: true}
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.SendResult{}, err
@@ -382,7 +382,7 @@ func (c *Client) SendMedia(ctx context.Context, request domain.SendMediaRequest)
 		if err != nil || chat != request.TelegramTopic.ChatID {
 			return domain.SendResult{}, adapterError(domain.Permanent, "invalid_target")
 		}
-		reply = &models.ReplyParameters{MessageID: message}
+		reply = &models.ReplyParameters{MessageID: message, AllowSendingWithoutReply: true}
 	}
 	filename := request.Media.FileName
 	if filename == "" {
@@ -501,7 +501,7 @@ func (c *Client) SendMediaGroup(ctx context.Context, request domain.SendMediaGro
 		return domain.SendMediaGroupResult{}, adapterError(domain.Transient, "media_group_too_large")
 	}
 	if replyID != 0 {
-		params.ReplyParameters = &models.ReplyParameters{MessageID: replyID}
+		params.ReplyParameters = &models.ReplyParameters{MessageID: replyID, AllowSendingWithoutReply: true}
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.SendMediaGroupResult{}, err

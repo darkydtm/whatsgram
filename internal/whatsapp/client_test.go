@@ -127,6 +127,23 @@ func TestSendTextUsesPersistedIDAndRealReplyProto(t *testing.T) {
 	}
 }
 
+func TestSendResultCanonicalizesLIDAuthor(t *testing.T) {
+	d := deviceFixture(t, true)
+	ctx := context.Background()
+	c, err := New(ctx, d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.network = &fakeNetwork{Client: c.client, connected: true, response: whatsmeow.SendResponse{ID: "SAVED", Sender: d.LID}}
+	result, err := c.SendText(ctx, domain.SendTextRequest{OperationKey: "op", WhatsAppSendID: "SAVED", WhatsAppChat: "120000@g.us", Content: domain.TextContent{Text: "hello"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Parts) != 1 || result.Parts[0].Ref.Author != d.GetJID().ToNonAD().String() || result.Parts[0].Ref.Device != d.LID.String() {
+		t.Fatalf("sender was not canonicalized: %+v", result.Parts)
+	}
+}
+
 func TestSendMediaReply(t *testing.T) {
 	d := deviceFixture(t, true)
 	c, err := New(context.Background(), d, Options{})

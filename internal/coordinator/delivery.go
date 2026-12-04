@@ -63,7 +63,7 @@ func (c *Coordinator) StepDelivery(ctx context.Context) error {
 
 	unresolvedReply := false
 	if delivery.Text != nil && delivery.Text.ReplyTo != nil {
-		content, pending, resolveErr := c.resolveReplyTo(ctx, delivery.Platform, *delivery.Text)
+		content, pending, resolveErr := c.resolveReplyTo(ctx, delivery.Platform, delivery.EchoActor, *delivery.Text)
 		if resolveErr != nil {
 			retryErr := domain.AdapterError{Class: domain.Transient, Cause: resolveErr}
 			if failErr := c.handleDeliveryError(ctx, delivery, retryErr, false, now); failErr != nil {
@@ -784,7 +784,7 @@ func (c *Coordinator) sendWhatsApp(ctx context.Context, delivery domain.Delivery
 	}
 }
 
-func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.Platform, content domain.TextContent) (domain.TextContent, bool, error) {
+func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.Platform, targetChat string, content domain.TextContent) (domain.TextContent, bool, error) {
 	if content.ReplyTo == nil {
 		return content, false, nil
 	}
@@ -812,6 +812,10 @@ func (c *Coordinator) resolveReplyTo(ctx context.Context, targetPlatform domain.
 			var fallback *domain.MessageRef
 			for _, part := range parts {
 				if part.Ref.Platform != targetPlatform {
+					continue
+				}
+				if targetPlatform == domain.WhatsApp && part.Ref.Chat != targetChat {
+					pending = false
 					continue
 				}
 				if part.Deleted || part.Retired {
