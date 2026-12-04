@@ -112,7 +112,107 @@ func TestLegacyGroupedReplayKeepsOriginalAdmission(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_album_member WHERE inbox_id=?", admission.InboxID).Scan(&members); err != nil {
 		t.Fatal(err)
 	}
-	if after != digest || members != 0 {
-		t.Fatal("legacy admission changed on replay")
+	if after != digest || members != 1 {
+		t.Fatal("legacy admission or replay membership is incorrect")
+	}
+}
+
+func TestLegacyReplayJoinsAlbumBeforeClaim(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	legacy := event("102")
+	legacy.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	old, err := s.Accept(ctx, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := event("101")
+	first.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	first.Group = &domain.MessageGroup{ID: "album"}
+	if _, err := s.Accept(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Group = &domain.MessageGroup{ID: "album"}
+	if replay, err := s.Accept(ctx, legacy); err != nil || replay.InboxID != old.InboxID || replay.Inserted {
+		t.Fatalf("legacy replay = %#v, %v", replay, err)
+	}
+	if _, err := s.Accept(ctx, legacy); err != nil {
+		t.Fatalf("repeated replay: %v", err)
+	}
+	got, token, err := s.ClaimInbox(ctx, time.Now().Add(2*time.Second), time.Minute)
+	if err != nil || got.Key != "101" {
+		t.Fatalf("first claim = %q, %v", got.Key, err)
+	}
+	if err := s.CompleteInbox(ctx, got.InboxID, token, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = s.ClaimInbox(ctx, time.Now().Add(2*time.Second), time.Minute)
+	if err != nil || got.Key != "102" || got.Group != nil {
+		t.Fatalf("legacy claim = %q, group=%#v, %v", got.Key, got.Group, err)
+	}
+}
+
+func TestLegacyReplayEnrolsPendingDelivery(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	chat := activeChat(t, s)
+	now := time.Now().Add(2 * time.Second)
+	legacy := event("102")
+	legacy.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	e, token := leaseEvent(t, s, legacy, now)
+	if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, e.Key)}, now); err != nil {
+		t.Fatal(err)
+	}
+	first := event("101")
+	first.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	first.Group = &domain.MessageGroup{ID: "album"}
+	if _, err := s.Accept(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Group = &domain.MessageGroup{ID: "album"}
+	if _, err := s.Accept(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimDelivery(ctx, now, time.Minute); err == nil {
+		t.Fatal("legacy delivery bypassed unplanned first member")
+	}
+	first, token, err := s.ClaimInbox(ctx, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PlanEvent(ctx, first, token, []domain.Delivery{probeIntent(chat, first, first.Key)}, now); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.ClaimDelivery(ctx, now, time.Minute)
+	if err != nil || d.OperationKey != "101" {
+		t.Fatalf("first delivery = %q, %v", d.OperationKey, err)
+	}
+}
+
+func TestLegacyReplayDoesNotEnrollInFlightEvent(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	chat := activeChat(t, s)
+	now := time.Now().Add(2 * time.Second)
+	legacy := event("102")
+	legacy.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+	e, token := leaseEvent(t, s, legacy, now)
+	if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, e.Key)}, now); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.ClaimDelivery(ctx, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Group = &domain.MessageGroup{ID: "album"}
+	if _, err := s.Accept(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_album_member WHERE inbox_id=?", e.InboxID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("in-flight membership = %d, %v", count, err)
+	}
+	if d.OperationKey != "102" {
+		t.Fatalf("unexpected delivery = %q", d.OperationKey)
 	}
 }
