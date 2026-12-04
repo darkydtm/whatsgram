@@ -55,7 +55,15 @@ func (s *Store) ClaimInbox(ctx context.Context, now time.Time, ttl time.Duration
 	until = now.Add(ttl).UnixMilli()
 	var id int64
 	var payload []byte
-	err = tx.QueryRowContext(ctx, `SELECT i.id,i.payload FROM bridge_inbox i WHERE i.state='pending' AND i.available_at_ms<=? AND NOT EXISTS (SELECT 1 FROM bridge_inbox other WHERE other.state='leased' AND (other.target_key=i.target_key OR EXISTS (SELECT 1 FROM bridge_part p JOIN bridge_part other_part ON other_part.message_id=p.message_id WHERE json_array(p.platform,p.remote_chat,p.remote_author,p.remote_id)=i.target_key AND json_array(other_part.platform,other_part.remote_chat,other_part.remote_author,other_part.remote_id)=other.target_key))) ORDER BY i.id LIMIT 1`, now.UnixMilli()).Scan(&id, &payload)
+	err = tx.QueryRowContext(ctx, `SELECT i.id,i.payload FROM bridge_inbox i WHERE i.state='pending' AND i.available_at_ms<=? AND NOT EXISTS (SELECT 1 FROM bridge_inbox other WHERE other.state='leased' AND (other.target_key=i.target_key OR EXISTS (SELECT 1 FROM bridge_part p JOIN bridge_part other_part ON other_part.message_id=p.message_id WHERE json_array(p.platform,p.remote_chat,p.remote_author,p.remote_id)=i.target_key AND json_array(other_part.platform,other_part.remote_chat,other_part.remote_author,other_part.remote_id)=other.target_key))) AND NOT EXISTS (
+		SELECT 1 FROM bridge_album_member m JOIN bridge_album a ON a.id=m.album_id
+		WHERE m.inbox_id=i.id AND (a.deadline_ms>? OR EXISTS (
+			SELECT 1 FROM bridge_album_member prior JOIN bridge_inbox earlier ON earlier.id=prior.inbox_id
+			WHERE prior.album_id=m.album_id AND earlier.state IN ('pending','leased')
+			AND (prior.late, CASE WHEN prior.late=0 AND prior.source_order IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN prior.late=0 THEN COALESCE(prior.source_order,0) ELSE prior.inbox_id END, prior.inbox_id)
+				< (m.late, CASE WHEN m.late=0 AND m.source_order IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN m.late=0 THEN COALESCE(m.source_order,0) ELSE m.inbox_id END, m.inbox_id)
+		))
+	) ORDER BY i.id LIMIT 1`, now.UnixMilli(), now.UnixMilli()).Scan(&id, &payload)
 	if err == sql.ErrNoRows {
 		return domain.Event{}, "", ErrNoWork
 	}

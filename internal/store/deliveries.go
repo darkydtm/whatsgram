@@ -57,7 +57,18 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, ttl time.Durat
 	until = now.Add(ttl).UnixMilli()
 	var id int64
 	var payload []byte
-	err = tx.QueryRowContext(ctx, `SELECT o.id,o.payload FROM bridge_outbox o JOIN bridge_chat c ON c.id=o.chat_id WHERE o.state='pending' AND o.available_at_ms<=? AND o.topic_generation=c.topic_generation AND ((o.operation='topic.create' AND c.state='discovered') OR (o.operation!='topic.create' AND c.state='active')) AND (o.depends_on_id IS NULL OR EXISTS (SELECT 1 FROM bridge_outbox dep WHERE dep.id=o.depends_on_id AND dep.state='succeeded')) AND NOT EXISTS (SELECT 1 FROM bridge_outbox other WHERE other.id!=o.id AND ((other.message_id=o.message_id AND other.state IN ('pending','leased','sending','uncertain','blocked') AND (other.id<o.id OR other.state IN ('leased','sending','uncertain'))) OR (other.chat_id=o.chat_id AND (other.message_id IS NULL OR o.message_id IS NULL) AND other.state IN ('pending','leased','sending') AND (other.id<o.id OR other.state IN ('leased','sending'))))) ORDER BY o.id LIMIT 1`, now.UnixMilli()).Scan(&id, &payload)
+	err = tx.QueryRowContext(ctx, `SELECT o.id,o.payload FROM bridge_outbox o JOIN bridge_chat c ON c.id=o.chat_id WHERE o.state='pending' AND o.available_at_ms<=? AND o.topic_generation=c.topic_generation AND ((o.operation='topic.create' AND c.state='discovered') OR (o.operation!='topic.create' AND c.state='active')) AND (o.depends_on_id IS NULL OR EXISTS (SELECT 1 FROM bridge_outbox dep WHERE dep.id=o.depends_on_id AND dep.state='succeeded')) AND NOT EXISTS (SELECT 1 FROM bridge_outbox other WHERE other.id!=o.id AND ((other.message_id=o.message_id AND other.state IN ('pending','leased','sending','uncertain','blocked') AND (other.id<o.id OR other.state IN ('leased','sending','uncertain'))) OR (other.chat_id=o.chat_id AND (other.message_id IS NULL OR o.message_id IS NULL) AND other.state IN ('pending','leased','sending') AND (other.id<o.id OR other.state IN ('leased','sending'))))) AND NOT EXISTS (
+		SELECT 1 FROM bridge_album_member m JOIN bridge_album a ON a.id=m.album_id
+		WHERE m.inbox_id=o.inbox_id AND (
+			a.deadline_ms>? OR EXISTS (
+				SELECT 1 FROM bridge_album_member prior JOIN bridge_inbox i ON i.id=prior.inbox_id
+				WHERE prior.album_id=m.album_id
+				AND (prior.late, CASE WHEN prior.late=0 AND prior.source_order IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN prior.late=0 THEN COALESCE(prior.source_order,0) ELSE prior.inbox_id END, prior.inbox_id)
+					< (m.late, CASE WHEN m.late=0 AND m.source_order IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN m.late=0 THEN COALESCE(m.source_order,0) ELSE m.inbox_id END, m.inbox_id)
+				AND (i.state IN ('pending','leased') OR EXISTS (SELECT 1 FROM bridge_outbox previous WHERE previous.inbox_id=i.id AND previous.state IN ('pending','leased','sending','uncertain','blocked')))
+			)
+		)
+	) ORDER BY o.id LIMIT 1`, now.UnixMilli(), now.UnixMilli()).Scan(&id, &payload)
 	if err == sql.ErrNoRows {
 		return domain.Delivery{}, ErrNoWork
 	}
