@@ -309,7 +309,7 @@ func TestMigrationRecoversPersistedGroupWithoutInventingLegacyGroups(t *testing.
 	if _, err := s.Accept(ctx, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_album_member; DELETE FROM bridge_album; DELETE FROM bridge_migration WHERE version=3"); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_album_member; DELETE FROM bridge_album; DELETE FROM bridge_migration WHERE version>=3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(ctx, s.db, bridgeMigrations()); err != nil {
@@ -356,7 +356,7 @@ func TestMigrationRecoversLeasedOutboxMembership(t *testing.T) {
 	if err != nil || first.OperationKey != "1" {
 		t.Fatalf("first delivery = %q, %v", first.OperationKey, err)
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_album_member; DELETE FROM bridge_album; DELETE FROM bridge_migration WHERE version=3"); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_album_member; DELETE FROM bridge_album; DELETE FROM bridge_migration WHERE version>=3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(ctx, s.db, bridgeMigrations()); err != nil {
@@ -371,5 +371,140 @@ func TestMigrationRecoversLeasedOutboxMembership(t *testing.T) {
 	second, err := s.ClaimDelivery(ctx, now, time.Minute)
 	if err != nil || second.OperationKey != "2" {
 		t.Fatalf("second delivery = %q, %v", second.OperationKey, err)
+	}
+}
+
+func TestMigrationOrdersNineteenDigitTelegramIDs(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	for _, key := range []string{"1000000000000000001", "1000000000000000000", "9223372036854775807", "9223372036854775808"} {
+		e := event(key)
+		e.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+		e.Group = &domain.MessageGroup{ID: "album"}
+		if _, err := s.Accept(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE bridge_album_member SET source_order=NULL; DELETE FROM bridge_migration WHERE version=4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, s.db, bridgeMigrations()); err != nil {
+		t.Fatal(err)
+	}
+	var maxOrder int64
+	if err := s.db.QueryRowContext(ctx, `SELECT m.source_order FROM bridge_album_member m JOIN bridge_inbox i ON i.id=m.inbox_id WHERE json_extract(i.payload,'$.Target.ID')='9223372036854775807'`).Scan(&maxOrder); err != nil || maxOrder != 9223372036854775807 {
+		t.Fatalf("maximum order = %d, %v", maxOrder, err)
+	}
+	var overflowNull bool
+	if err := s.db.QueryRowContext(ctx, `SELECT m.source_order IS NULL FROM bridge_album_member m JOIN bridge_inbox i ON i.id=m.inbox_id WHERE json_extract(i.payload,'$.Target.ID')='9223372036854775808'`).Scan(&overflowNull); err != nil || !overflowNull {
+		t.Fatalf("overflow order is null = %t, %v", overflowNull, err)
+	}
+	e, _, err := s.ClaimInbox(ctx, time.Now().Add(5*time.Second), time.Minute)
+	if err != nil || e.Key != "1000000000000000000" {
+		t.Fatalf("first member = %q, %v", e.Key, err)
+	}
+}
+
+func TestStalePendingAlbumDeliveryRetired(t *testing.T) {
+	for _, mode := range []string{"recovery", "migration"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t)
+			chat := activeChat(t, s)
+			now := time.Now().Add(2 * time.Second)
+			e := event("first")
+			e.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+			e.Group = &domain.MessageGroup{ID: "album"}
+			if _, err := s.Accept(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			e, token, err := s.ClaimInbox(ctx, now, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, e.Key)}, now); err != nil {
+				t.Fatal(err)
+			}
+			first, err := s.ClaimDelivery(ctx, now, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetChatState(ctx, chat.ID, chat.Generation, ChatMissing); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.BindTopic(ctx, chat.WhatsAppJID, domain.TopicRef{ChatID: chat.TelegramChatID, ThreadID: 10, Generation: chat.Generation + 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE bridge_outbox SET state='pending',lease_token=NULL,lease_until_ms=NULL WHERE id=?", first.ID); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "migration" {
+				if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_migration WHERE version=4"); err != nil {
+					t.Fatal(err)
+				}
+				if err := migrate(ctx, s.db, bridgeMigrations()); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := s.RecoverExpiredLeases(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			state, err := s.Delivery(ctx, first.ID)
+			if err != nil || state.State != "superseded" {
+				t.Fatalf("stale delivery = %q, %v", state.State, err)
+			}
+			chat, err = s.Chat(ctx, chat.WhatsAppJID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			later := event("later")
+			later.Media = &domain.MediaRef{Kind: domain.MediaPhoto}
+			later.Group = &domain.MessageGroup{ID: "album"}
+			if _, err := s.Accept(ctx, later); err != nil {
+				t.Fatal(err)
+			}
+			later, token, err = s.ClaimInbox(ctx, now, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PlanEvent(ctx, later, token, []domain.Delivery{probeIntent(chat, later, later.Key)}, now); err != nil {
+				t.Fatal(err)
+			}
+			d, err := s.ClaimDelivery(ctx, now, time.Minute)
+			if err != nil || d.OperationKey != "later" {
+				t.Fatalf("later delivery = %q, %v", d.OperationKey, err)
+			}
+		})
+	}
+}
+
+func TestStalePendingStartedDeliveryRemainsUncertain(t *testing.T) {
+	for _, mode := range []string{"recovery", "migration"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t)
+			chat := activeChat(t, s)
+			now := time.Now().Add(time.Second)
+			e, token := leaseEvent(t, s, event("started"), now)
+			if err := s.PlanEvent(ctx, e, token, []domain.Delivery{probeIntent(chat, e, e.Key)}, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, "UPDATE bridge_outbox SET send_started_at_ms=1; UPDATE bridge_chat SET topic_generation=topic_generation+1"); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "migration" {
+				if _, err := s.db.ExecContext(ctx, "DELETE FROM bridge_migration WHERE version=4"); err != nil {
+					t.Fatal(err)
+				}
+				if err := migrate(ctx, s.db, bridgeMigrations()); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := s.RecoverExpiredLeases(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			d, err := s.DeliveryByOperation(ctx, e.Key)
+			if err != nil || d.State != "uncertain" {
+				t.Fatalf("started stale delivery = %q, %v", d.State, err)
+			}
+		})
 	}
 }
